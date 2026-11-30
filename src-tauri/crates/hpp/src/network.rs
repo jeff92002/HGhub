@@ -12,7 +12,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
@@ -22,6 +22,7 @@ use url::Url;
 
 mod api;
 pub use api::Queue;
+pub(crate) type HeaderNames = HashSet<HeaderName>;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -425,7 +426,7 @@ impl Network {
             .pool_max_idle_per_host(6)
             .user_agent("HGhub/HPP-dev")
             .resolve_to_addrs(target.host_str().unwrap(), &addrs);
-        let client = crate::proxy::configure(builder, &crate::proxy::snapshot())
+        let client = crate::proxy::configure(builder, &crate::proxy::snapshot(), strict)
             .map_err(|e| PluginError::new("NETWORK", e))?
             .build()
             .map_err(|_| PluginError::new("NETWORK", "无法创建 HTTP 客户端"))?;
@@ -449,6 +450,7 @@ impl Network {
         body: Option<Vec<u8>>,
         cookies: bool,
         follow: bool,
+        redirect_headers: HeaderNames,
         queue: Queue,
         cancel: &CancellationToken,
     ) -> Result<Response> {
@@ -457,8 +459,7 @@ impl Network {
         let mut explicit = headers;
         for hop in 0..=5 {
             if target.origin() != initial {
-                explicit.remove("authorization");
-                explicit.remove("cookie");
+                retain_redirect_headers(&mut explicit, &redirect_headers);
             }
             let outgoing = self.outgoing(
                 target.clone(),
@@ -489,8 +490,7 @@ impl Network {
         let retries = v["retry"].as_u64().unwrap_or(0).min(2);
         let eligible = method == "GET"
             && v["credentials"] == "omit"
-            && !effective.contains_key("authorization")
-            && !effective.contains_key("cookie")
+            && !has_credential_headers(&effective)
             && v["cache"].is_object();
         let ttl = v["cache"]["ttlSec"]
             .as_f64()
@@ -691,6 +691,7 @@ impl Network {
                     body,
                     v["credentials"] != "omit",
                     follow,
+                    redirect_headers(&v["redirectHeaders"])?,
                     max,
                     &cancel,
                 )
@@ -752,6 +753,63 @@ fn cached(mut value: Transfer) -> Transfer {
         o.insert("fromCache".into(), Transfer::Bool(true));
     }
     value
+}
+fn credential_header(name: &HeaderName) -> bool {
+    matches!(
+        name.as_str(),
+        "authorization" | "proxy-authorization" | "cookie"
+    )
+}
+fn has_credential_headers(headers: &HeaderMap) -> bool {
+    headers.keys().any(credential_header)
+}
+pub(crate) fn non_credential_headers(v: &Value) -> Result<Value> {
+    let mut values = headers(v)?;
+    let credentials = values
+        .keys()
+        .filter(|name| credential_header(name))
+        .cloned()
+        .collect::<Vec<_>>();
+    for name in credentials {
+        values.remove(name);
+    }
+    Ok(json!(values
+        .iter()
+        .map(|(name, value)| (
+            name.as_str(),
+            value.to_str().unwrap_or("")
+        ))
+        .collect::<std::collections::BTreeMap<_, _>>()))
+}
+pub(crate) fn redirect_headers(v: &Value) -> Result<HeaderNames> {
+    if v.is_null() {
+        return Ok(HeaderNames::new());
+    }
+    let values = v
+        .as_array()
+        .ok_or_else(|| PluginError::invalid("redirectHeaders 必须为数组"))?;
+    let mut names = HeaderNames::new();
+    for value in values {
+        let raw = value
+            .as_str()
+            .ok_or_else(|| PluginError::invalid("redirectHeaders 项必须为字符串"))?;
+        let name = HeaderName::from_bytes(raw.as_bytes())
+            .map_err(|_| PluginError::invalid("redirectHeaders 请求头名称无效"))?;
+        if !credential_header(&name) {
+            names.insert(name);
+        }
+    }
+    Ok(names)
+}
+pub(crate) fn retain_redirect_headers(headers: &mut HeaderMap, allowed: &HeaderNames) {
+    let removed = headers
+        .keys()
+        .filter(|name| credential_header(name) || !allowed.contains(*name))
+        .cloned()
+        .collect::<Vec<_>>();
+    for name in removed {
+        headers.remove(name);
+    }
 }
 pub fn headers(v: &Value) -> Result<HeaderMap> {
     let mut out = HeaderMap::new();

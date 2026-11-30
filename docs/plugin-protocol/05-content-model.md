@@ -149,6 +149,7 @@ type ImageRef = string | ResourceRef;
 interface ResourceRef {
   url: string;
   headers?: Record<string, string>;      // 取回时附带的请求头
+  redirectHeaders?: string[];            // 可在跨 origin 重定向后保留的非凭据头名称
   transform?: ResourceTransform;         // 取回后的字节变换
 }
 ```
@@ -203,7 +204,9 @@ interface Stream {
   serverId?: string;                       // 属于哪条播放线路
   live?: boolean;
   headers?: Record<string, string>;        // 取清单、密钥、分片时附带的请求头
+  redirectHeaders?: string[];              // 跨 origin 重定向后可保留的非凭据头名称
   resolverId?: string;                     // kind 为 page 时，指定用哪个解析器插件
+  resolverHeaders?: Record<string, string>; // kind 为 page 时明确交给解析器的非凭据头
   transforms?: {
     playlist?: ResourceTransform;
     segment?: ResourceTransform;
@@ -242,9 +245,12 @@ HTTP 在此仅交给外部应用，不因 `allowInsecureHttp` 关闭而被当作
 
 - 影视源里同一站点的图片与流通常需要同一个 `Referer`，用默认值声明即可，不必逐条重复。
 - 这三层都**不得**覆盖由传输层决定的请求头（[03 §2](03-host-rules.md)）。
-- **同源规则对每一层都生效**：`Cookie` 与 `Authorization` 无论来自哪一层，都只发给与资源地址
-  （`Stream.url` 或 `ResourceRef.url`）**同源**的地址，不随清单转发到第三方 CDN。
-  默认头不能绕过这条规则——否则一个默认的 `Referer` 之类的头就可能把凭据带到 CDN 上。
+- **同源规则对每一层都生效**：跨 origin 重定向或清单引用第三方资源时，默认移除原资源的全部
+  显式头。资源的 `redirectHeaders` 与 `meta.defaultRedirectHeaders` 可以明确保留确认不含凭据的
+  头；资源层覆盖同名默认头后，必须由资源自己的 `redirectHeaders` 重新允许。
+- `Cookie`、`Authorization`、`Proxy-Authorization` 无论来自哪一层、是否列入允许列表，都只发给
+  与资源地址（`Stream.url` 或 `ResourceRef.url`）**同源**的地址。自动 Cookie 在每个目标 URL
+  上重新按所属插件的 Cookie 罐匹配，不借用原 origin 的 Cookie。
 - 媒体请求的 `Range` 由播放器与宿主控制，插件与默认头都不得指定。
 - 请求头名称大小写不敏感。媒体请求按资源提供者的 Cookie 罐正常匹配目标 URL；显式 Cookie 头覆盖自动 Cookie。
   自动 Cookie 不跨插件借用，跨域资源只携带其自身匹配到的 Cookie。资源提供者及解析器合并规则见 [09](09-media-transport.md)。
@@ -259,6 +265,7 @@ interface SubtitleTrack {
   label?: string;
   default?: boolean;
   headers?: Record<string, string>;
+  redirectHeaders?: string[];
 }
 ```
 

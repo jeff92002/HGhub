@@ -25,19 +25,23 @@
 | Cookie | hg.cookies | 每插件独立罐，不能共享其他源账号 |
 | 摘要/加密 | hg.crypto | HMAC、AES、RSA 公钥加密、随机数；RSA 支持范围见下文 |
 | 编解码 | hg.codec | UTF-8、Base64、Hex、legacy charset |
-| HTML | hg.html | 节点仅当前调用内使用，不可作为业务返回值 |
+| HTML | hg.html | 输入 ≤8 MiB；节点仅当前调用内使用，不可作为业务返回值 |
 | 设置 | hg.settings | 保存后宿主重建插件 |
 | 日志 | hg.log、console | 本地日志，不写密码、Cookie、签名 URL |
 
 工厂只构造对象并读取设置，不做网络、存储、Cookie 或 HTML 操作，也不能创建定时器。可以返回 Promise；从执行工厂开始到完成能力发现共用 5 秒预算，单段同步执行最多 1 秒。await 和微任务不会重置总预算，永不完成的 Promise 以 TIMEOUT 加载失败。方法接收 `(params, ctx)`；读取一般 15 秒，播放一般 20 秒。将 ctx.signal 传给 HTTP。调用结束后任务清理，没有自由后台执行。
 
-同一插件并发发出的匿名 GET 由宿主按实际 URL（含 query）和有效请求头合并；不需要启用 `cache`。默认 `credentials: "include"` 但没有匹配 Cookie 时也可合并；带 Cookie 或 Authorization 的请求独立发送。每次调用保持自己的超时与 signal；一个调用取消不影响其他等待者，全部退出后停止上游请求。不同响应体上限、重定向模式或 Cookie 策略保持独立。重试、响应缓存和在途合并是不同机制，不要把某次调用的 signal 绑定到跨调用共享的 Promise；让宿主负责网络合并和取消。
+同一插件并发发出的匿名 GET 由宿主按实际 URL（含 query）和有效请求头合并；不需要启用 `cache`。默认 `credentials: "include"` 但没有匹配 Cookie 时也可合并；带 Cookie、Authorization 或 Proxy-Authorization 的请求独立发送。每次调用保持自己的超时与 signal；一个调用取消不影响其他等待者，全部退出后停止上游请求。不同响应体上限、重定向模式或 Cookie 策略保持独立。重试、响应缓存和在途合并是不同机制，不要把某次调用的 signal 绑定到跨调用共享的 Promise；让宿主负责网络合并和取消。
+
+`hg.http` 跨 origin 重定向默认不转发任何显式请求头。确实需要时用 `redirectHeaders` 列出已确认不含凭据的名称；`Cookie`、`Authorization`、`Proxy-Authorization` 即使列出也会移除，目标站点的自动 Cookie 仍按其 URL 独立匹配。
 
 API 默认每插件并发 6、同主机最多 4，读取响应体期间仍占许可。媒体使用独立队列；收到 `RATE_LIMITED` 时尊重 `retryAfterSec`，宿主按实际 429/503 响应跨插件和队列冷却该主机。
 
 每个插件使用独立 QuickJS，调用可以在 await 之间交错。不要把当前请求参数或信号放在共享闭包变量中；需持久状态使用存储。
 
 业务数据允许普通对象、数组、有限数字、字符串、布尔、null、Uint8Array。对象 undefined 属性丢弃；数组不能有 undefined/空位。不得返回 Date、Map、类实例、函数或环。总值最多 8 MiB、深度 32 层。
+
+`hg.html` 对同一文档节点复用句柄；单次查询最多返回 4096 个节点，每插件同时最多保留 16384 个节点句柄。HTML 文档与句柄共用 16 MiB 原生预算，并与 48 MiB QuickJS 堆合计 64 MiB。超过任一上限时抛 `INVALID_ARGUMENT`，不会静默截断结果。
 
 ## 日志与卸载
 
@@ -65,7 +69,7 @@ const encoded = hg.codec.base64Encode(ciphertext);
 
 先读取 `hg.env.media`，播放解析按 `params.codecs` 的顺序选择候选，不根据平台名称猜测 H.264/HEVC/AV1 支持。当前客户端在插件初始化前探测 WebView 的普通视频与 HLS 实际路径；编码列表取启用路径的保守交集，可能为空。能力 API 只用于选择候选，不保证所有 profile、分辨率和音轨组合；应保留可用备用流。没有新增协议特性，DASH 仍不可用。
 
-返回 `streams`，MP4 使用 progressive，HLS 使用 hls。页面流为 kind:page，由解析器处理。图片使用 ImageRef，所有资源走所属插件媒体会话。
+返回 `streams`，MP4 使用 progressive，HLS 使用 hls。页面流为 kind:page，由解析器处理；需要给解析器的 Referer 等非凭据头写入该流的 `resolverHeaders`，不要依赖普通 `headers` 或 `defaultHeaders` 跨插件传递。图片使用 ImageRef，所有资源走所属插件媒体会话。媒体跨 origin 重定向只保留资源 `redirectHeaders` 或元信息 `defaultRedirectHeaders` 明确允许的非凭据头。
 
 备用线路用 servers；按 serverId 只解析当前线路。有效期为 Unix 毫秒；reason:refresh 必须更新地址。不要用 index 猜跨来源同一集，也不要用上游 resumeSec 覆盖宿主本地进度。
 

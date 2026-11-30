@@ -27,6 +27,8 @@ pub struct Meta {
     #[serde(default)]
     pub default_headers: BTreeMap<String, String>,
     #[serde(default)]
+    pub default_redirect_headers: Vec<String>,
+    #[serde(default)]
     pub timeouts: BTreeMap<String, f64>,
     #[serde(default)]
     pub features: Vec<String>,
@@ -378,7 +380,10 @@ pub fn resource(v: Value, http: bool) -> Result<Value> {
     }
     let mut o = object(v)?;
     url(&required(&o, "url")?, http, false)?;
-    keep(&mut o, &["url", "headers", "transform"]);
+    keep(
+        &mut o,
+        &["url", "headers", "redirectHeaders", "transform"],
+    );
     Ok(Value::Object(o))
 }
 fn episode(v: Value, http: bool) -> Result<Value> {
@@ -462,6 +467,9 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
         {
             return Err(PluginError::internal("直接流缺少 format"));
         }
+        if kind != "page" {
+            s.remove("resolverHeaders");
+        }
         for key in ["label", "serverId", "resolverId"] {
             text(&mut s, key, if key == "label" { 200 } else { 256 })?;
         }
@@ -497,6 +505,8 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
                 "serverId",
                 "live",
                 "headers",
+                "redirectHeaders",
+                "resolverHeaders",
                 "resolverId",
                 "transforms",
                 "external",
@@ -545,9 +555,31 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
             list(v, 32, |v| {
                 let mut s = object(v)?;
                 url(&required(&s, "url")?, http, false)?;
+                if !matches!(
+                    s.get("format").and_then(Value::as_str),
+                    Some("vtt" | "srt" | "ass")
+                ) {
+                    return Err(PluginError::internal("字幕 format 无效"));
+                }
+                if s.get("language").is_some_and(|v| !v.is_string()) {
+                    return Err(PluginError::internal("字幕 language 必须为文本"));
+                }
+                text(&mut s, "label", 200)?;
+                if s.get("default").is_some_and(|v| !v.is_boolean()) {
+                    return Err(PluginError::internal("字幕 default 必须为布尔值"));
+                }
+                crate::network::headers(&s["headers"])?;
                 keep(
                     &mut s,
-                    &["url", "format", "language", "label", "default", "headers"],
+                    &[
+                        "url",
+                        "format",
+                        "language",
+                        "label",
+                        "default",
+                        "headers",
+                        "redirectHeaders",
+                    ],
                 );
                 Ok(Value::Object(s))
             })?,

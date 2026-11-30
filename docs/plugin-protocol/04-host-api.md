@@ -43,6 +43,7 @@ interface HttpRequest {
   url: string;                       // 绝对 https 地址
   method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";   // 默认 GET
   headers?: Record<string, string>;
+  redirectHeaders?: string[];        // 可在跨 origin 重定向后继续发送的非凭据头名称
   query?: Record<string, string | number | boolean | undefined>;   // 追加到 url
   body?: string | Uint8Array | { json: Json } | { form: Record<string, string> };
   responseType?: "text" | "json" | "bytes";                         // 默认 text
@@ -61,6 +62,7 @@ interface HttpRequest {
 | --- | --- |
 | `url` | 长度 ≤ 8 KiB；目标受 [03 §2](03-host-rules.md) 的网络规则约束，被拦截时抛 `NETWORK` |
 | `headers` | 总大小 ≤ 16 KiB；由传输层决定的头会被丢弃（[03 §2](03-host-rules.md)）。未指定 `User-Agent` 时为 `HGhub/<版本>` |
+| `redirectHeaders` | 只列出确认不含凭据、可跨 origin 转发的 `headers` 名称；默认不转发任何显式头 |
 | `query` | 值为 `undefined` 的键被忽略；按表单规则编码后追加 |
 | `body` | ≤ 1 MiB。`{ json }` 自动设置 `Content-Type: application/json`；`{ form }` 自动设置 `application/x-www-form-urlencoded`；显式给出的 `Content-Type` 优先。`GET`、`HEAD` 不得带请求体 |
 | `charset` | 省略时取响应头中的字符集，回退 UTF-8；其他字符集需特性 `charset.legacy` |
@@ -93,14 +95,15 @@ interface HttpResponse<T> {
 | 带请求体（`POST` 等） | 恒按 `manual` 处理，避免重复提交 |
 | 其他 | 跟随，至多 5 跳；每跳重新过网络规则 |
 
-重定向跨 origin 时移除显式 Cookie 与 Authorization，不重新向跨源目标附加原始凭据头；
-自动 Cookie 每跳按目标 URL 重新匹配所属插件的 Cookie 罐。
+重定向跨 origin 时只保留 `redirectHeaders` 明确列出的头；`Cookie`、`Authorization`、
+`Proxy-Authorization` 即使列出也始终移除。自动 Cookie 每跳按目标 URL 重新匹配所属插件的
+Cookie 罐，因此目标 origin 自己的 Cookie 仍可正常使用。
 
 ### 2.4 缓存
 
 `cache` 让宿主代为缓存响应，减少对上游的重复请求。
 
-- 只对方法为 `GET`、未带 `Authorization` 头、且未使用 Cookie 的请求生效；不满足时静默忽略。
+- 只对方法为 `GET`、未带 `Authorization` / `Proxy-Authorization` 头、且未使用 Cookie 的请求生效；不满足时静默忽略。
 - 缓存键包含插件、入口请求地址（含查询串）及全部有效请求头，并按 `Vary` 区分响应；
   `Vary: *`、`Cache-Control: no-store` 或设置 Cookie 的响应不缓存。重定向后的目标受每跳网络规则约束，
   不得只以最终地址合并入口语义不同的请求。
@@ -315,6 +318,10 @@ interface HtmlNode {
 - 按 HTML5 规则解析；**不执行脚本、不加载任何子资源**。
 - 选择器支持 CSS Selectors Level 3，外加 `:has()`；不合法时抛 `INVALID_ARGUMENT`。
 - 输入 ≤ 8 MiB。
+- HTML 文档与节点句柄共用每插件 16 MiB 原生预算；文档按输入字节和固定开销计费，
+  与 48 MiB QuickJS 堆合计为 [02 §7](02-runtime.md#7-限额) 的 64 MiB 预算。
+- 同一文档的同一节点复用稳定句柄。单次查询最多返回 4096 个节点，每个插件同时最多保留 16384 个节点句柄；
+  查询或累计资源超限时抛 `INVALID_ARGUMENT`，不返回截断结果。
 - 节点句柄是宿主对象的引用：只能在**创建它的那次调用内**使用，调用结束后失效；
   不可传给其他 `hg.*` 接口，不可作为返回值。
 - 需要执行页面脚本才能取得的数据，由插件自行还原其算法；协议不提供页面内脚本执行。

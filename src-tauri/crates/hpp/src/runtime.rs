@@ -1,6 +1,6 @@
 use crate::{
     model::Meta,
-    native::{Logs, Native},
+    native::{Logs, Native, QUICKJS_MEMORY_LIMIT},
     network::Network,
     store::{now, Store},
     web_login::{LoginCompletion, LoginRequest, WebLoginProvider},
@@ -26,6 +26,8 @@ use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 const PRELUDE: &str = include_str!("prelude.js");
+const PUMP_JOB_LIMIT: usize = 16;
+const PUMP_QUANTUM: Duration = Duration::from_millis(2);
 type Tokens = Arc<Mutex<HashMap<String, CancellationToken>>>;
 struct Engine {
     api: Persistent<Object<'static>>,
@@ -37,6 +39,7 @@ struct Engine {
     finished: Rc<RefCell<Vec<(String, String)>>>,
     slice: Rc<RefCell<Instant>>,
     initialization_deadline: Rc<RefCell<Option<Instant>>>,
+    call_deadlines: Rc<RefCell<HashMap<String, Instant>>>,
     shutdown: Arc<AtomicBool>,
     initialized: Cell<bool>,
     disposing: Rc<Cell<bool>>,
@@ -46,7 +49,7 @@ struct Engine {
 impl Engine {
     fn new(logs: Logs, tokens: Tokens, shutdown: Arc<AtomicBool>) -> Result<Self> {
         let runtime = Runtime::new().map_err(|e| PluginError::internal(e.to_string()))?;
-        runtime.set_memory_limit(64 * 1024 * 1024);
+        runtime.set_memory_limit(QUICKJS_MEMORY_LIMIT);
         runtime.set_max_stack_size(1024 * 1024);
         let context = Context::full(&runtime).map_err(|e| PluginError::internal(e.to_string()))?;
         let native = Rc::new(RefCell::new(Native::new(logs)));
@@ -54,23 +57,30 @@ impl Engine {
         let finished = Rc::new(RefCell::new(Vec::new()));
         let slice = Rc::new(RefCell::new(Instant::now()));
         let initialization_deadline = Rc::new(RefCell::new(None::<Instant>));
+        let call_deadlines = Rc::new(RefCell::new(HashMap::<String, Instant>::new()));
         let disposing = Rc::new(Cell::new(false));
         let owner = Rc::new(RefCell::new(String::new()));
         let interrupted = Arc::new(AtomicBool::new(false));
         {
             let slice = slice.clone();
             let initialization_deadline = initialization_deadline.clone();
+            let call_deadlines = call_deadlines.clone();
             let shutdown = shutdown.clone();
             let disposing = disposing.clone();
             let owner = owner.clone();
             let interrupted = interrupted.clone();
             runtime.set_interrupt_handler(Some(Box::new(move || {
+                let active_call_expired = call_deadlines
+                    .borrow()
+                    .get(owner.borrow().as_str())
+                    .is_some_and(|deadline| Instant::now() >= *deadline);
                 let stop = slice.borrow().elapsed() > Duration::from_secs(1)
                     || !disposing.get()
                         && (shutdown.load(Ordering::Relaxed)
                             || initialization_deadline
                                 .borrow()
                                 .is_some_and(|deadline| Instant::now() >= deadline)
+                            || active_call_expired
                             || tokens
                                 .lock()
                                 .unwrap()
@@ -156,6 +166,7 @@ impl Engine {
             finished,
             slice,
             initialization_deadline,
+            call_deadlines,
             shutdown,
             initialized: Cell::new(false),
             disposing,
@@ -318,9 +329,20 @@ impl Engine {
             })
             .map_err(|e| self.error(e))
     }
+    fn set_call_deadline(&self, id: &str, deadline: Option<Instant>) {
+        let mut deadlines = self.call_deadlines.borrow_mut();
+        if let Some(deadline) = deadline {
+            deadlines.insert(id.to_string(), deadline);
+        } else {
+            deadlines.remove(id);
+        }
+    }
     fn pump(&self) -> Result<()> {
-        for _ in 0..256 {
-            if !self.runtime.is_job_pending() {
+        let started = Instant::now();
+        for job in 0..PUMP_JOB_LIMIT {
+            if !self.runtime.is_job_pending()
+                || (job > 0 && started.elapsed() >= PUMP_QUANTUM)
+            {
                 break;
             }
             *self.slice.borrow_mut() = Instant::now();
@@ -490,6 +512,10 @@ impl Worker {
                                                 HostReply::Login(request, result) => {
                                                     if let Some(started) = call.web_wait.take() {
                                                         call.deadline += started.elapsed();
+                                                        engine.set_call_deadline(
+                                                            &owner,
+                                                            Some(call.deadline),
+                                                        );
                                                         let unix = now() + call.deadline.saturating_duration_since(Instant::now()).as_millis() as u64;
                                                         let _ = engine.invoke("setDeadline", (owner, unix));
                                                     }
@@ -518,6 +544,7 @@ impl Worker {
                         .collect::<Vec<_>>();
                     for id in expired {
                         if let Some(c) = calls.remove(&id) {
+                            engine.set_call_deadline(&id, None);
                             let e = if c.cancel.is_cancelled() {
                                 PluginError::cancelled()
                             } else {
@@ -545,6 +572,7 @@ impl Worker {
                             continue;
                         }
                         let id = c.id.clone();
+                        engine.set_call_deadline(&id, Some(c.deadline));
                         let result = engine.invoke(
                             "start",
                             (
@@ -558,6 +586,7 @@ impl Worker {
                             ),
                         );
                         if let Err(e) = result {
+                            engine.set_call_deadline(&id, None);
                             token_map.lock().unwrap().remove(&id);
                             let _ = c.reply.send(Err(e));
                         } else {
@@ -613,6 +642,7 @@ impl Worker {
                     let finished = std::mem::take(&mut *engine.finished.borrow_mut());
                     for (id, raw) in finished {
                         if let Some(c) = calls.remove(&id) {
+                            engine.set_call_deadline(&id, None);
                             c.cancel.cancel();
                             engine.native.borrow_mut().clear(&id);
                             token_map.lock().unwrap().remove(&id);
@@ -687,6 +717,7 @@ impl Worker {
                                 Ok((provider, request)) => {
                                     let call = calls.get_mut(&scope).unwrap();
                                     call.web_wait = Some(Instant::now());
+                                    engine.set_call_deadline(&scope, None);
                                     let _ = engine
                                         .invoke("setDeadline", (scope.clone(), rquickjs::Null));
                                     let cancel = call.cancel.child_token();

@@ -102,7 +102,7 @@ meta: {
 resolver: {
   resolve(params: {
     url: string;                               // 待解析的播放页地址
-    headers?: Record<string, string>;          // 数据源给出的非凭据请求头
+    headers?: Record<string, string>;          // 页面流 resolverHeaders 给出的非凭据请求头
     serverId?: string;                         // 仅属于当前解析器的播放线路
     reason: "play" | "preload" | "refresh";
     codecs: ("h264" | "hevc" | "av1")[];
@@ -116,13 +116,14 @@ resolver: {
 1. 数据源返回 `kind: "page"` 的流。
 2. 宿主按主机选择解析器：流的 `resolverId` 指明了插件时用它；否则匹配 `matches`；
    命中多个时使用用户为该主机记住的选择，没有记忆则让用户选（可勾选"记住"）。
-3. 宿主用 `url` 与数据源给出的非凭据请求头调用 `resolver.resolve`，把返回的流当作该集的流交给播放器。
+3. 宿主用 `url` 与页面流 `resolverHeaders` 明确给出的非凭据请求头调用 `resolver.resolve`，把返回的流当作该集的流交给播放器；普通 `headers` 与 `defaultHeaders` 不转交。
 4. 没有可用的解析器时，提示用户"该来源需要安装解析器"，并列出当前已安装的解析器供选择。
 
 边界：
 
 - 解析器与数据源互不可见：它拿不到数据源的存储、Cookie 与凭据，只拿到页面地址和请求头。
-  `Authorization` 与 `Cookie` 请求头**不得**转交给解析器。
+  只有 `resolverHeaders` 中的头可转交；`Authorization`、`Cookie`、`Proxy-Authorization`
+  即使由数据源显式写入也**不得**转交给解析器。
 - 解析器自己的网络请求由它自己负责，与数据源的请求相互独立。
 - 1.0 解析器只能返回 `media` 或 `external` 流，不得再返回 `page`；不做递归解析。
 - 解析结果的资源归属、字幕与有效期合并、刷新顺序见 [09 §2](09-media-transport.md)；

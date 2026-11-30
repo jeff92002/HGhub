@@ -35,6 +35,7 @@ return { items: response.data.items.map(row => ({ id: String(row.id), title: row
 
 占位域名必须替换为已验证的地址。保留真实作品、播放列表和分集 ID；index 仅表示顺序。分页游标应在插件重载后仍能使用。媒体及必要的请求头放入资源对象，由宿主处理。
 
+资源 `headers` 默认只用于原始 origin。媒体确需在跨 origin 重定向后保留 Referer 等非凭据头时，用 `redirectHeaders` 列出名称；通用默认头可配合 `meta.defaultRedirectHeaders`。页面流交给独立解析器时，只有该流的 `resolverHeaders` 会转交，普通 `headers` 和 `defaultHeaders` 不会跨插件。三种标准凭据头始终不会跨边界。
 ## 播放地址刷新
 
 上游地址会过期时，返回准确的毫秒 `expiresAt`。收到 `reason: "refresh"` 时重新取有效地址，不返回已知过期缓存。宿主会合并同一播放会话的并发刷新，从数据源开始重新执行当前解析链；成功后整体切换资源版本。正常播放、预加载和刷新均应透传 `ctx.signal`，取消后不要继续访问上游。字幕、请求头和有效期随新 `PlaybackInfo` 一起更新。

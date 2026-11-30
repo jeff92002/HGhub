@@ -204,6 +204,24 @@ fn remote(location: &str) -> bool {
         scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
     })
 }
+pub(super) fn validate_distribution_location(location: &str) -> Result<()> {
+    if !remote(location) {
+        return Ok(());
+    }
+    let url = Url::parse(location).map_err(|_| PluginError::invalid("插件分发地址无效"))?;
+    if url.scheme() != "https" {
+        return Err(PluginError::invalid("远程插件分发地址必须使用 HTTPS"));
+    }
+    Ok(())
+}
+pub(super) fn validate_candidate_transport(candidate: &Candidate) -> Result<()> {
+    validate_distribution_location(&candidate.info.source)?;
+    validate_distribution_location(&candidate.origin.location)?;
+    if let Some(manifest) = &candidate.origin.manifest {
+        validate_distribution_location(manifest)?;
+    }
+    Ok(())
+}
 fn utf8(bytes: Vec<u8>) -> Result<String> {
     String::from_utf8(bytes)
         .map(|s| s.trim_start_matches('\u{feff}').to_string())
@@ -235,13 +253,16 @@ fn resolve_entry(
         let url = Url::parse(base)
             .and_then(|u| u.join(reference))
             .map_err(|_| PluginError::invalid("列表条目地址无效"))?;
-        if !matches!(url.scheme(), "http" | "https") {
-            return Err(PluginError::invalid("远程列表只能引用 HTTP(S) 插件"));
+        if url.scheme() != "https" {
+            return Err(PluginError::invalid("远程列表只能引用 HTTPS 插件"));
         }
         return Ok(url.into());
     }
     if remote(reference) {
-        return Ok(reference.into());
+        validate_distribution_location(reference)?;
+        return Url::parse(reference)
+            .map(String::from)
+            .map_err(|_| PluginError::invalid("列表条目地址无效"));
     }
     if base.starts_with("content://") {
         return reader
@@ -253,14 +274,14 @@ fn resolve_entry(
         .map_err(|_| PluginError::invalid("本地条目路径无效"))?
         .to_file_path()
         .map(|p| p.to_string_lossy().into_owned())
-        .map_err(|_| PluginError::invalid("本地列表条目只能使用文件或 HTTP(S) 地址"))
+        .map_err(|_| PluginError::invalid("本地列表条目只能使用文件或 HTTPS 地址"))
 }
 
 impl PluginManager {
     fn distribution_network(&self) -> Result<Network> {
         Network::new(
             Meta::parse(
-                json!({"id":"host.distribution","name":"插件分发","version":"0.0.1","protocol":1,"allowInsecureHttp":true}),
+                json!({"id":"host.distribution","name":"插件分发","version":"0.0.1","protocol":1,"allowInsecureHttp":false}),
             )?,
             self.root.join(".distribution"),
             self.strict,
@@ -272,6 +293,7 @@ impl PluginManager {
             return Err(PluginError::cancelled());
         }
         if remote(location) {
+            validate_distribution_location(location)?;
             let network = Arc::new(self.distribution_network()?);
             let response = network.fetch(Transfer::from_json(json!({"url":location,"responseType":"bytes","credentials":"omit","maxBytes":JS_LIMIT,"retry":0})), cancel.clone()).await?;
             let meta = response.json();
@@ -869,6 +891,67 @@ impl PluginManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distribution_transport_requires_https_and_preserves_local_sources() {
+        assert!(validate_distribution_location("https://plugins.example/plugin.js").is_ok());
+        assert!(validate_distribution_location("HTTPS://plugins.example/plugin.js").is_ok());
+        assert!(validate_distribution_location("/tmp/plugin.js").is_ok());
+        assert!(validate_distribution_location("content://provider/plugin.js").is_ok());
+        assert!(validate_distribution_location("http://plugins.example/plugin.js").is_err());
+        assert!(validate_distribution_location("HTTP://plugins.example/plugin.js").is_err());
+        assert_eq!(
+            resolve_entry(
+                "https://plugins.example/manifest.json",
+                "plugin.js",
+                None,
+            )
+            .unwrap(),
+            "https://plugins.example/plugin.js"
+        );
+        assert!(resolve_entry(
+            "https://plugins.example/manifest.json",
+            "http://plugins.example/plugin.js",
+            None,
+        )
+        .is_err());
+        assert!(resolve_entry(
+            "local-manifest.json",
+            "http://plugins.example/plugin.js",
+            None,
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn queued_candidates_reject_every_plaintext_provenance() {
+        let candidate = Candidate {
+            info: ImportItem {
+                key: "key".into(),
+                id: "fixture.source".into(),
+                name: "Fixture".into(),
+                description: String::new(),
+                version: "1.1.0".into(),
+                source: "https://plugins.example/plugin.js".into(),
+                installed_version: Some("1.0.0".into()),
+                error: None,
+            },
+            origin: PluginOrigin {
+                kind: "manifest".into(),
+                location: "https://plugins.example/plugin.js".into(),
+                manifest: Some("http://plugins.example/manifest.json".into()),
+                manifest_name: None,
+            },
+            code: Some("export const meta = {};".into()),
+            expected: None,
+            revision: None,
+        };
+        assert!(validate_candidate_transport(&candidate).is_err());
+        let mut plaintext_update = candidate;
+        plaintext_update.origin.manifest = None;
+        plaintext_update.info.source = "http://plugins.example/update.js".into();
+        assert!(validate_candidate_transport(&plaintext_update).is_err());
+    }
 
     #[tokio::test]
     async fn cancelled_install_waiting_for_mutation_does_not_replace_plugin() {

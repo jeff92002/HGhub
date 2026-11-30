@@ -39,6 +39,8 @@ struct IndexEntry {
     settings: BTreeMap<String, Value>,
     #[serde(default)]
     endpoint: Value,
+    #[serde(default)]
+    generation: String,
 }
 struct Installed {
     entry: IndexEntry,
@@ -89,12 +91,26 @@ impl PluginManager {
         let cooldown: Arc<Mutex<HashMap<String, Instant>>> = Default::default();
         let mut plugins = BTreeMap::new();
         let path = root.join("index.json");
-        let index: Vec<IndexEntry> = if path.exists() {
-            serde_json::from_slice(&std::fs::read(path)?)
+        let mut index: Vec<IndexEntry> = if path.exists() {
+            serde_json::from_slice(&std::fs::read(&path)?)
                 .map_err(|_| PluginError::internal("插件索引损坏，原文件已保留"))?
         } else {
             vec![]
         };
+        let mut migrated = false;
+        for entry in &mut index {
+            if entry.generation.is_empty() {
+                entry.generation = uuid::Uuid::new_v4().to_string();
+                migrated = true;
+            }
+        }
+        if migrated {
+            atomic_write(
+                &path,
+                &serde_json::to_vec_pretty(&index)
+                    .map_err(|_| PluginError::internal("无法保存插件索引"))?,
+            )?;
+        }
         for mut entry in index {
             let indexed = Meta::parse(serde_json::to_value(&entry.meta).unwrap())?;
             let recovered = std::fs::read_to_string(root.join(&indexed.id).join("plugin.js"))
@@ -504,6 +520,8 @@ impl PluginManager {
         let mut endpoint = Value::Null;
         let mut was_enabled = true;
         let mut previous = None;
+        let replaces_generation = expected_revision.is_none() || restoring;
+        let mut generation = uuid::Uuid::new_v4().to_string();
         if let Some(p) = &existing {
             let p = p.lock().await;
             if expected_revision.is_some_and(|r| r != p.revision) {
@@ -517,6 +535,9 @@ impl PluginManager {
             settings = p.entry.settings.clone();
             endpoint = p.entry.endpoint.clone();
             was_enabled = p.entry.enabled;
+            if !replaces_generation {
+                generation = p.entry.generation.clone();
+            }
             if !restoring && p.entry.usable {
                 previous = Some(distribution::Snapshot {
                     code: std::fs::read_to_string(self.root.join(&meta.id).join("plugin.js"))?,
@@ -544,6 +565,11 @@ impl PluginManager {
         if cancel.is_cancelled() {
             return Err(PluginError::cancelled());
         }
+        // Explicit imports and rollback establish a new executable baseline. Only an update
+        // already bound to the current installation may retain its generation.
+        if replaces_generation {
+            self.updater.revoke(&meta.id)?;
+        }
         let dir = self.root.join(&meta.id);
         std::fs::create_dir_all(&dir)?;
         let file = dir.join("plugin.js");
@@ -565,6 +591,7 @@ impl PluginManager {
             usable: false,
             settings,
             endpoint,
+            generation,
         };
         let mut old_guard = match &existing {
             Some(old) => Some(old.lock().await),
@@ -655,6 +682,7 @@ impl PluginManager {
     pub async fn remove(&self, id: &str) -> Result<()> {
         let _mutation = self.mutation.lock().await;
         let p = self.get(id).await?;
+        self.updater.revoke(id)?;
         {
             let p = p.lock().await;
             if let Some(w) = &p.worker {

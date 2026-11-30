@@ -12,7 +12,8 @@ export interface Setting {
 export interface PluginMeta {
   id: string; name: string; version: string; protocol: 1; kind?: "source" | "resolver";
   description?: string; author?: string; homepage?: string; updateUrl?: string; matches?: string[]; linkDomains?: string[];
-  defaultHeaders?: Record<string, string>; timeouts?: Partial<Record<"read" | "playback" | "login" | "transform", number>>;
+  defaultHeaders?: Record<string, string>; defaultRedirectHeaders?: string[];
+  timeouts?: Partial<Record<"read" | "playback" | "login" | "transform", number>>;
   features?: string[]; requires?: { type: "feature" | "api"; name: string }[];
   allowInsecureHttp?: boolean; mature?: boolean; settings?: Setting[];
 }
@@ -21,7 +22,7 @@ export type Codec = "h264" | "hevc" | "av1";
 export type MediaFormat = "hls" | "dash" | "progressive";
 export type PlaybackReason = "play" | "preload" | "refresh";
 export type ResourceTransform = { type: "aes-cbc"; key: string; iv: string; padding?: "pkcs7" | "none" } | { type: "plugin"; name: string; state?: Json };
-export interface ResourceRef { url: string; headers?: Record<string, string>; transform?: ResourceTransform }
+export interface ResourceRef { url: string; headers?: Record<string, string>; redirectHeaders?: string[]; transform?: ResourceTransform }
 export type ImageRef = string | ResourceRef;
 export interface Author { id: string; name: string; avatar?: ImageRef; description?: string; followers?: number }
 export interface MediaItem {
@@ -41,15 +42,15 @@ export interface PageParams { cursor?: string; limit?: number }
 export interface Page<T> { items: T[]; next?: string | null; total?: number }
 interface StreamBase {
   url: string; codec?: Codec; label?: string; height?: number; bitrate?: number; serverId?: string; live?: boolean;
-  headers?: Record<string, string>; transforms?: Partial<Record<"playlist" | "segment" | "key", ResourceTransform>>;
+  headers?: Record<string, string>; redirectHeaders?: string[]; transforms?: Partial<Record<"playlist" | "segment" | "key", ResourceTransform>>;
 }
 export type Stream = StreamBase & (
   | { kind?: "media"; format: MediaFormat }
-  | { kind: "page"; resolverId?: string; format?: never }
+  | { kind: "page"; resolverId?: string; resolverHeaders?: Record<string, string>; format?: never }
   | { kind: "external"; external?: { app?: string; mime?: string }; format?: never }
 );
 export interface PlaybackServer { id: string; label?: string }
-export interface SubtitleTrack { url: string; format: "vtt" | "srt" | "ass"; language?: string; label?: string; default?: boolean; headers?: Record<string, string> }
+export interface SubtitleTrack { url: string; format: "vtt" | "srt" | "ass"; language?: string; label?: string; default?: boolean; headers?: Record<string, string>; redirectHeaders?: string[] }
 export interface PlaybackInfo { streams: Stream[]; servers?: PlaybackServer[]; subtitles?: SubtitleTrack[]; expiresAt?: number; durationSec?: number; resumeSec?: number; skip?: { introEndSec?: number; outroStartSec?: number } }
 export interface PlaybackParams { mediaId: string; episodeId: string; playlistId?: string; serverId?: string; reason: PlaybackReason; codecs: Codec[]; maxHeight?: number }
 type Method<P, R> = (params: P, ctx: CallContext) => R | Promise<R>;
@@ -92,7 +93,7 @@ export interface Plugin {
   dispose?: () => void;
 }
 export interface HostEnv { protocol: string; app: { name: string; version: string }; plugin: { id: string; version: string }; platform: "windows" | "macos" | "linux" | "android" | "ios"; locale: string; features: readonly string[]; media: { codecs: readonly Codec[]; formats: readonly MediaFormat[] } }
-export interface HttpRequest { url: string; method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers?: Record<string, string>; query?: Record<string, string | number | boolean | undefined>; body?: string | Uint8Array | { json: Json } | { form: Record<string, string> }; responseType?: "text" | "json" | "bytes"; charset?: string; timeoutMs?: number; redirect?: "follow" | "manual"; maxBytes?: number; cache?: { ttlSec: number; staleIfErrorSec?: number }; retry?: 0 | 1 | 2; credentials?: "include" | "omit"; signal?: AbortSignal }
+export interface HttpRequest { url: string; method?: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"; headers?: Record<string, string>; redirectHeaders?: string[]; query?: Record<string, string | number | boolean | undefined>; body?: string | Uint8Array | { json: Json } | { form: Record<string, string> }; responseType?: "text" | "json" | "bytes"; charset?: string; timeoutMs?: number; redirect?: "follow" | "manual"; maxBytes?: number; cache?: { ttlSec: number; staleIfErrorSec?: number }; retry?: 0 | 1 | 2; credentials?: "include" | "omit"; signal?: AbortSignal }
 export interface HttpResponse<T> { status: number; ok: boolean; url: string; headers: Record<string, string>; setCookies: string[]; data: T; fromCache: boolean }
 export interface Cookie { name: string; value: string; domain?: string; path?: string; hostOnly?: boolean; expiresAt?: number; secure?: boolean; httpOnly?: boolean }
 export interface HtmlNode { readonly tag: string; select(selector: string): HtmlNode[]; first(selector: string): HtmlNode | null; text(): string; ownText(): string; attr(name: string): string | null; attrs(): Record<string, string>; html(): string; outerHtml(): string; parent(): HtmlNode | null; children(): HtmlNode[] }

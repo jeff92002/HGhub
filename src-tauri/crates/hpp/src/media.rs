@@ -8,7 +8,7 @@ use crate::{
 use axum::{
     body::Body,
     extract::{Path, Query, State},
-    http::{HeaderMap, Method, Response, StatusCode},
+    http::{HeaderMap, HeaderValue, Method, Response, StatusCode},
     routing::get,
     Router,
 };
@@ -17,7 +17,9 @@ use futures_util::StreamExt;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{hash_map::DefaultHasher, BTreeMap, HashMap, HashSet},
+    hash::{Hash, Hasher},
+    ops::Deref,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex, Weak,
@@ -27,6 +29,9 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 const MAX_RESOURCE: usize = 8 * 1024 * 1024;
+const MAX_SESSION_METADATA: usize = 8 * 1024 * 1024;
+const MAX_SESSION_RESOURCES: usize = 50_000;
+const MAX_HLS_URI_REFERENCES: usize = 4_096;
 static MEDIA_TRANSFERS: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
     once_cell::sync::Lazy::new(|| Arc::new(tokio::sync::Semaphore::new(6)));
 static IMAGE_TRANSFERS: once_cell::sync::Lazy<Arc<tokio::sync::Semaphore>> =
@@ -57,19 +62,168 @@ struct Session {
     playback: AtomicBool,
     providers: BTreeMap<String, (Arc<Network>, String)>,
     cancel: CancellationToken,
-    resources: Mutex<Vec<Resource>>,
+    resources: Mutex<Resources>,
     expires_at: Option<u64>,
     cache: preload::Cache,
 }
 #[derive(Clone, PartialEq)]
 struct Resource {
-    provider: String,
     url: String,
-    headers: Value,
     kind: String,
+    context: Arc<ResourceContext>,
+}
+#[derive(PartialEq)]
+struct ResourceContext {
+    provider: String,
+    headers: Value,
+    redirect_headers: network::HeaderNames,
     subtitle_format: Option<String>,
     transforms: Value,
     credential_origin: String,
+    fingerprint: u64,
+}
+impl Eq for Resource {}
+impl Eq for ResourceContext {}
+#[derive(Default)]
+struct Resources {
+    all: Vec<Resource>,
+    indexes: HashMap<Resource, usize>,
+    contexts: HashSet<usize>,
+    metadata_bytes: usize,
+}
+fn hash_json(value: &Value, state: &mut impl Hasher) {
+    match value {
+        Value::Null => 0u8.hash(state),
+        Value::Bool(value) => {
+            1u8.hash(state);
+            value.hash(state);
+        }
+        Value::Number(value) => {
+            2u8.hash(state);
+            value.to_string().hash(state);
+        }
+        Value::String(value) => {
+            3u8.hash(state);
+            value.hash(state);
+        }
+        Value::Array(values) => {
+            4u8.hash(state);
+            values.len().hash(state);
+            for value in values {
+                hash_json(value, state);
+            }
+        }
+        Value::Object(values) => {
+            5u8.hash(state);
+            values.len().hash(state);
+            let mut keys = values.keys().collect::<Vec<_>>();
+            keys.sort_unstable();
+            for key in keys {
+                key.hash(state);
+                hash_json(&values[key], state);
+            }
+        }
+    }
+}
+impl ResourceContext {
+    fn new(
+        provider: String,
+        headers: Value,
+        redirect_headers: network::HeaderNames,
+        subtitle_format: Option<String>,
+        transforms: Value,
+        credential_origin: String,
+    ) -> Arc<Self> {
+        let mut context = Self {
+            provider,
+            headers,
+            redirect_headers,
+            subtitle_format,
+            transforms,
+            credential_origin,
+            fingerprint: 0,
+        };
+        let mut fingerprint = DefaultHasher::new();
+        context.provider.hash(&mut fingerprint);
+        hash_json(&context.headers, &mut fingerprint);
+        let mut names: Vec<_> = context.redirect_headers.iter().map(|name| name.as_str()).collect();
+        names.sort_unstable();
+        names.hash(&mut fingerprint);
+        context.subtitle_format.hash(&mut fingerprint);
+        hash_json(&context.transforms, &mut fingerprint);
+        context.credential_origin.hash(&mut fingerprint);
+        context.fingerprint = fingerprint.finish();
+        Arc::new(context)
+    }
+
+    fn metadata_bytes(&self) -> usize {
+        self.provider
+            .len()
+            .saturating_add(self.headers.to_string().len())
+            .saturating_add(self.redirect_headers.iter().map(|name| name.as_str().len() + std::mem::size_of_val(name)).sum::<usize>())
+            .saturating_add(self.subtitle_format.as_ref().map_or(0, |value| value.len()))
+            .saturating_add(self.transforms.to_string().len())
+            .saturating_add(self.credential_origin.len())
+            .saturating_add(std::mem::size_of::<Self>())
+    }
+}
+impl Deref for Resource {
+    type Target = ResourceContext;
+
+    fn deref(&self) -> &Self::Target {
+        &self.context
+    }
+}
+impl Hash for Resource {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.url.hash(state);
+        self.kind.hash(state);
+        self.context.fingerprint.hash(state);
+    }
+}
+impl Resources {
+    fn register(&mut self, resource: Resource) -> Result<usize> {
+        if let Some(index) = self.indexes.get(&resource) {
+            return Ok(*index);
+        }
+        if self.all.len() >= MAX_SESSION_RESOURCES {
+            return Err(PluginError::invalid("媒体会话资源数量超限"));
+        }
+        let context = Arc::as_ptr(&resource.context) as usize;
+        let context_bytes = if self.contexts.contains(&context) {
+            0
+        } else {
+            resource.context.metadata_bytes()
+        };
+        let entry_bytes = resource
+            .url
+            .len()
+            .saturating_add(resource.kind.len())
+            .saturating_mul(2)
+            .saturating_add(std::mem::size_of::<Resource>() * 2)
+            .saturating_add(std::mem::size_of::<usize>());
+        let metadata_bytes = self
+            .metadata_bytes
+            .saturating_add(context_bytes)
+            .saturating_add(entry_bytes);
+        if metadata_bytes > MAX_SESSION_METADATA {
+            return Err(PluginError::invalid("媒体会话资源描述超过内存预算"));
+        }
+        let index = self.all.len();
+        self.all.push(resource.clone());
+        self.indexes.insert(resource, index);
+        self.contexts.insert(context);
+        self.metadata_bytes = metadata_bytes;
+        Ok(index)
+    }
+
+    fn get(&self, index: usize) -> Option<&Resource> {
+        self.all.get(index)
+    }
+
+    fn first(&self) -> Option<&Resource> {
+        self.all.first()
+    }
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -185,19 +339,13 @@ impl Drop for MediaSessions {
 }
 impl Session {
     fn register(&self, resource: Resource) -> Result<usize> {
-        let mut all = self.resources.lock().unwrap();
-        if let Some(i) = all.iter().position(|r| r == &resource) {
-            return Ok(i);
-        }
-        if all.len() >= 50_000 {
-            return Err(PluginError::invalid("媒体会话资源数量超限"));
-        }
-        all.push(resource);
-        Ok(all.len() - 1)
+        self.resources.lock().unwrap().register(resource)
     }
 }
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn resolver_matches_host_patterns() {
         assert!(super::matches(
@@ -223,6 +371,128 @@ mod tests {
         assert!(super::matches("*.example", "https://page.example./watch"));
         assert!(super::matches("[::1]", "http://[::1]/watch"));
     }
+
+    #[test]
+    fn resources_reuse_indexes_and_shared_context() {
+        let mut resources = Resources::default();
+        let first = resource(
+            "fixture",
+            &json!({"url":"https://media.example/one.ts"}),
+            (json!({"referer":"https://media.example/"}), Default::default()),
+            "segment",
+        )
+        .unwrap();
+        let context = first.context.clone();
+        assert_eq!(resources.register(first.clone()).unwrap(), 0);
+        assert_eq!(resources.register(first).unwrap(), 0);
+        assert_eq!(
+            resources
+                .register(Resource {
+                    url: "https://media.example/two.ts".into(),
+                    kind: "segment".into(),
+                    context: context.clone(),
+                })
+                .unwrap(),
+            1
+        );
+        assert_eq!(resources.all.len(), 2);
+        assert!(Arc::ptr_eq(&resources.all[0].context, &context));
+        assert!(Arc::ptr_eq(
+            &resources.all[0].context,
+            &resources.all[1].context
+        ));
+    }
+
+    #[test]
+    fn resources_reject_metadata_growth_before_insertion() {
+        let mut resources = Resources {
+            metadata_bytes: MAX_SESSION_METADATA,
+            ..Default::default()
+        };
+        let item = resource(
+            "fixture",
+            &json!({"url":"https://media.example/segment.ts"}),
+            (json!({}), Default::default()),
+            "segment",
+        )
+        .unwrap();
+        let error = resources.register(item).unwrap_err();
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert!(resources.all.is_empty());
+        assert!(resources.indexes.is_empty());
+    }
+
+    #[test]
+    fn hls_rewrite_preserves_supported_uri_forms() {
+        let text = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nvariant.m3u8\nsegment.ts\n";
+        let mut seen = vec![];
+        let output = rewrite_hls(text, &CancellationToken::new(), |raw, kind| {
+            seen.push((raw.to_string(), kind.to_string()));
+            Ok(format!("local/{raw}"))
+        })
+        .unwrap();
+        assert_eq!(
+            seen,
+            [
+                ("key.bin".to_string(), "key".to_string()),
+                ("variant.m3u8".to_string(), "playlist".to_string()),
+                ("segment.ts".to_string(), "segment".to_string()),
+            ]
+        );
+        assert!(output.contains("URI=\"local/key.bin\""));
+        assert!(output.contains("local/variant.m3u8"));
+        assert!(output.contains("local/segment.ts"));
+    }
+
+    #[test]
+    fn hls_rewrite_rejects_excess_references_before_registration() {
+        let mut text = "#EXTM3U\n".to_string();
+        for index in 0..=MAX_HLS_URI_REFERENCES {
+            text.push_str(&format!("segment-{index}.ts\n"));
+        }
+        let mut rewrites = 0;
+        let error = rewrite_hls(&text, &CancellationToken::new(), |_, _| {
+            rewrites += 1;
+            Ok(String::new())
+        })
+        .unwrap_err();
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert_eq!(rewrites, 0);
+    }
+
+    #[test]
+    fn hls_rewrite_observes_cancellation() {
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let mut rewrites = 0;
+        let error = rewrite_hls("#EXTM3U\nsegment.ts\n", &cancel, |_, _| {
+            rewrites += 1;
+            Ok(String::new())
+        })
+        .unwrap_err();
+        assert_eq!(error.code, "CANCELLED");
+        assert_eq!(rewrites, 0);
+    }
+
+    #[test]
+    fn subtitle_resources_require_supported_string_formats() {
+        for track in [
+            json!({"url":"https://media.example/subtitle"}),
+            json!({"url":"https://media.example/subtitle","format":null}),
+            json!({"url":"https://media.example/subtitle","format":1}),
+            json!({"url":"https://media.example/subtitle","format":"unknown"}),
+        ] {
+            let error = super::resource("fixture", &track, (json!({}), Default::default()), "subtitle")
+                .err()
+                .unwrap();
+            assert_eq!(error.code, "INVALID_ARGUMENT");
+        }
+        for format in ["vtt", "srt", "ass"] {
+            let track = json!({"url":"https://media.example/subtitle","format":format});
+            let resource = super::resource("fixture", &track, (json!({}), Default::default()), "subtitle").unwrap();
+            assert_eq!(resource.context.subtitle_format.as_deref(), Some(format));
+        }
+    }
 }
 
 fn origin(raw: &str) -> Result<String> {
@@ -231,36 +501,61 @@ fn origin(raw: &str) -> Result<String> {
         .origin()
         .ascii_serialization())
 }
-fn effective_headers(meta: &crate::model::Meta, extra: &Value) -> Result<Value> {
+fn effective_headers(
+    meta: &crate::model::Meta,
+    resource: &Value,
+) -> Result<(Value, network::HeaderNames)> {
     let mut h = network::headers(&json!(meta.default_headers))?;
-    h.extend(network::headers(extra)?);
-    Ok(json!(h
-        .iter()
-        .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
-        .collect::<BTreeMap<_, _>>()))
-}
-fn non_credentials(headers: &Value) -> Value {
-    let mut v = headers.clone();
-    if let Some(o) = v.as_object_mut() {
-        o.retain(|k, _| {
-            !k.eq_ignore_ascii_case("cookie") && !k.eq_ignore_ascii_case("authorization")
-        });
+    let mut redirect_headers = network::redirect_headers(&json!(meta.default_redirect_headers))?;
+    let extra = network::headers(&resource["headers"])?;
+    for name in extra.keys() {
+        redirect_headers.remove(name);
     }
-    v
+    redirect_headers.extend(network::redirect_headers(&resource["redirectHeaders"])?);
+    h.extend(extra);
+    redirect_headers.retain(|name| h.contains_key(name));
+    Ok((
+        json!(h
+            .iter()
+            .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
+            .collect::<BTreeMap<_, _>>()),
+        redirect_headers,
+    ))
 }
-fn resource(provider: &str, stream: &Value, headers: Value, kind: &str) -> Result<Resource> {
+fn resource(
+    provider: &str,
+    stream: &Value,
+    (headers, redirect_headers): (Value, network::HeaderNames),
+    kind: &str,
+) -> Result<Resource> {
     let url = stream["url"]
         .as_str()
         .ok_or_else(|| PluginError::invalid("资源缺少 URL"))?
         .to_string();
-    Ok(Resource {
-        provider: provider.into(),
-        credential_origin: origin(&url)?,
-        url,
+    let subtitle_format = if kind == "subtitle" {
+        let format = stream
+            .get("format")
+            .and_then(Value::as_str)
+            .ok_or_else(|| PluginError::invalid("字幕资源格式无效"))?;
+        if !matches!(format, "vtt" | "srt" | "ass") {
+            return Err(PluginError::invalid("字幕资源格式无效"));
+        }
+        Some(format.into())
+    } else {
+        None
+    };
+    let context = ResourceContext::new(
+        provider.into(),
         headers,
+        redirect_headers,
+        subtitle_format,
+        stream["transforms"].clone(),
+        origin(&url)?,
+    );
+    Ok(Resource {
+        url,
         kind: kind.into(),
-        subtitle_format: (kind == "subtitle").then(|| stream["format"].as_str().unwrap().into()),
-        transforms: stream["transforms"].clone(),
+        context,
     })
 }
 fn matches(pattern: &str, value: &str) -> bool {
@@ -309,7 +604,7 @@ impl PluginManager {
             playback: AtomicBool::new(false),
             providers,
             cancel: CancellationToken::new(),
-            resources: Mutex::new(vec![]),
+            resources: Mutex::new(Resources::default()),
             expires_at: None,
             cache: Default::default(),
         });
@@ -326,7 +621,7 @@ impl PluginManager {
             let index = session.register(resource(
                 plugin_id,
                 &asset,
-                effective_headers(&meta, &asset["headers"])?,
+                effective_headers(&meta, &asset)?,
                 "image",
             )?)?;
             urls.push(format!("{base}/hpp/{id}/{index}"));
@@ -547,10 +842,10 @@ impl PluginManager {
                     self.revision(&provider).await?,
                 ),
             );
-            let source_headers =
-                effective_headers(&self.meta(plugin_id).await?, &selected["headers"])?;
             let resolver_server_id = selection.resolver_servers.get(&provider).cloned();
-            let mut resolver_params = json!({"url":url,"headers":non_credentials(&source_headers),"reason":params["reason"],"codecs":params["codecs"]});
+            let resolver_headers =
+                network::non_credential_headers(&selected["resolverHeaders"])?;
+            let mut resolver_params = json!({"url":url,"headers":resolver_headers,"reason":params["reason"],"codecs":params["codecs"]});
             if let Some(height) = params.get("maxHeight") {
                 resolver_params["maxHeight"] = height.clone();
             }
@@ -638,14 +933,14 @@ impl PluginManager {
             playback: AtomicBool::new(params["reason"] != "preload"),
             providers,
             cancel: CancellationToken::new(),
-            resources: Mutex::new(vec![]),
+            resources: Mutex::new(Resources::default()),
             expires_at: playback["expiresAt"].as_u64(),
             cache: Default::default(),
         });
         let root = session.register(resource(
             &provider,
             &selected,
-            effective_headers(&self.meta(&provider).await?, &selected["headers"])?,
+            effective_headers(&self.meta(&provider).await?, &selected)?,
             if format == "hls" { "playlist" } else { "media" },
         )?)?;
         let id = replacement
@@ -669,7 +964,7 @@ impl PluginManager {
             let index = session.register(resource(
                 &owner,
                 &track,
-                effective_headers(&self.meta(&owner).await?, &track["headers"])?,
+                effective_headers(&self.meta(&owner).await?, &track)?,
                 "subtitle",
             )?)?;
             track["url"] = json!(format!("{base}/hpp/{id}/{index}?v={}", session.version));
@@ -861,8 +1156,7 @@ async fn proxy_upstream(
         r.kind == "playlist" || r.subtitle_format.as_deref() == Some("srt") || transform.is_some();
     let mut headers = network::headers(&r.headers)?;
     if origin(&r.url)? != r.credential_origin {
-        headers.remove("authorization");
-        headers.remove("cookie");
+        network::retain_redirect_headers(&mut headers, &r.redirect_headers);
     }
     if !buffered {
         for k in ["range", "if-range"] {
@@ -884,6 +1178,7 @@ async fn proxy_upstream(
             None,
             true,
             true,
+            r.redirect_headers.clone(),
             network::Queue::Media,
             &session.cancel,
         ),
@@ -936,9 +1231,9 @@ async fn proxy_upstream(
     }
     let mut content_type = upstream_headers
         .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("application/octet-stream")
-        .to_string();
+        .filter(|v| v.to_str().is_ok())
+        .cloned()
+        .unwrap_or_else(|| HeaderValue::from_static("application/octet-stream"));
     if let Some(t) = transform {
         match t["type"].as_str() {
             Some("aes-cbc") => {
@@ -963,7 +1258,15 @@ async fn proxy_upstream(
                     ("name".into(), Transfer::from_json(t["name"].clone())),
                     ("state".into(), Transfer::from_json(t["state"].clone())),
                     ("data".into(), Transfer::Bytes(data)),
-                    ("contentType".into(), Transfer::String(content_type.clone())),
+                    (
+                        "contentType".into(),
+                        Transfer::String(
+                            content_type
+                                .to_str()
+                                .unwrap_or("application/octet-stream")
+                                .into(),
+                        ),
+                    ),
                 ]));
                 let call = manager.call_transfer(
                     &r.provider,
@@ -972,13 +1275,14 @@ async fn proxy_upstream(
                     uuid::Uuid::new_v4().to_string(),
                 );
                 let result = tokio::select! {_=session.cancel.cancelled()=>return Err(PluginError::cancelled()),v=call=>v?};
+                if let Some(v) = result.json()["contentType"].as_str() {
+                    content_type = HeaderValue::from_str(v)
+                        .map_err(|_| PluginError::invalid("资源变换返回的 contentType 无效"))?;
+                }
                 data = result
                     .field("data")
                     .ok_or_else(|| PluginError::internal("变换缺少 data"))?
                     .bytes()?;
-                if let Some(v) = result.json()["contentType"].as_str() {
-                    content_type = v.into();
-                }
             }
             _ => return Err(PluginError::new("UNSUPPORTED", "未知资源变换")),
         }
@@ -998,7 +1302,7 @@ async fn proxy_upstream(
             ));
         }
         let base = manager.sessions.base.get().unwrap();
-        data = rewrite_hls(text, |raw, kind| {
+        data = rewrite_hls(text, &session.cancel, |raw, kind| {
             let url = final_url
                 .join(raw)
                 .map_err(|_| PluginError::invalid("HLS 子资源 URL 无效"))?;
@@ -1006,22 +1310,25 @@ async fn proxy_upstream(
             let index = session.register(Resource {
                 url: url.to_string(),
                 kind: kind.into(),
-                ..r.clone()
+                context: r.context.clone(),
             })?;
             Ok(format!("{base}/hpp/{id}/{index}?v={}", session.version))
         })?
         .into_bytes();
-        content_type = "application/vnd.apple.mpegurl".into();
+        content_type = HeaderValue::from_static("application/vnd.apple.mpegurl");
     }
     if r.subtitle_format.as_deref() == Some("srt") {
-        data = subtitles::srt_to_vtt(&data, &content_type)?;
-        content_type = "text/vtt; charset=utf-8".into();
+        data = subtitles::srt_to_vtt(
+            &data,
+            content_type.to_str().unwrap_or("application/octet-stream"),
+        )?;
+        content_type = HeaderValue::from_static("text/vtt; charset=utf-8");
     }
-    bounded_response(data, &content_type, method, &incoming)
+    bounded_response(data, content_type, method, &incoming)
 }
 fn bounded_response(
     data: Vec<u8>,
-    content_type: &str,
+    content_type: HeaderValue,
     method: Method,
     headers: &HeaderMap,
 ) -> Result<Response<Body>> {
@@ -1053,18 +1360,18 @@ fn bounded_response(
             }
         })();
         let Some((s, e)) = parsed else {
-            return Ok(response
+            return response
                 .status(416)
                 .header("content-range", format!("bytes */{size}"))
                 .body(Body::empty())
-                .unwrap());
+                .map_err(|_| PluginError::internal("媒体响应构建失败"));
         };
         response = response.header("content-range", format!("bytes {s}-{e}/{size}"));
         (s, e + 1, StatusCode::PARTIAL_CONTENT)
     } else {
         (0, size, StatusCode::OK)
     };
-    Ok(response
+    response
         .status(status)
         .header("content-length", end - start)
         .body(if method == Method::HEAD {
@@ -1072,16 +1379,43 @@ fn bounded_response(
         } else {
             Body::from(data[start..end].to_vec())
         })
-        .unwrap())
+        .map_err(|_| PluginError::internal("媒体响应构建失败"))
 }
 fn rewrite_hls(
     text: &str,
+    cancel: &CancellationToken,
     mut rewrite: impl FnMut(&str, &str) -> Result<String>,
 ) -> Result<String> {
     let uri = regex::Regex::new(r#"URI="([^"]*)""#).unwrap();
+    let mut references = 0usize;
+    for line in text.lines() {
+        if cancel.is_cancelled() {
+            return Err(PluginError::cancelled());
+        }
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') {
+            for _ in uri.captures_iter(line) {
+                if cancel.is_cancelled() {
+                    return Err(PluginError::cancelled());
+                }
+                references = references.saturating_add(1);
+                if references > MAX_HLS_URI_REFERENCES {
+                    return Err(PluginError::invalid("HLS 清单 URI 引用数量超限"));
+                }
+            }
+        } else if !trimmed.is_empty() {
+            references = references.saturating_add(1);
+            if references > MAX_HLS_URI_REFERENCES {
+                return Err(PluginError::invalid("HLS 清单 URI 引用数量超限"));
+            }
+        }
+    }
     let mut output = String::new();
     let mut next_playlist = false;
     for line in text.lines() {
+        if cancel.is_cancelled() {
+            return Err(PluginError::cancelled());
+        }
         let trimmed = line.trim();
         if trimmed.starts_with('#') {
             let kind = if trimmed.starts_with("#EXT-X-KEY:")
@@ -1098,6 +1432,9 @@ fn rewrite_hls(
             };
             let mut last = 0;
             for c in uri.captures_iter(line) {
+                if cancel.is_cancelled() {
+                    return Err(PluginError::cancelled());
+                }
                 let m = c.get(1).unwrap();
                 output.push_str(&line[last..m.start()]);
                 output.push_str(&rewrite(m.as_str(), kind)?);

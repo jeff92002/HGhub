@@ -8,10 +8,19 @@ use std::collections::HashMap;
 mod logs;
 pub(crate) use logs::validation_log;
 pub use logs::Logs;
+const PLUGIN_MEMORY_LIMIT: usize = 64 * 1024 * 1024;
+const HTML_NATIVE_MEMORY_LIMIT: usize = 16 * 1024 * 1024;
+pub(crate) const QUICKJS_MEMORY_LIMIT: usize = PLUGIN_MEMORY_LIMIT - HTML_NATIVE_MEMORY_LIMIT;
+const MAX_HTML_DOCUMENTS: usize = 16;
+const MAX_HTML_HANDLES: usize = 16 * 1024;
+const MAX_HTML_SELECTION_RESULTS: usize = 4 * 1024;
+const HTML_DOCUMENT_BASE_CHARGE: usize = 64 * 1024;
+const HTML_HANDLE_CHARGE: usize = 128;
 pub struct Native {
     pub logs: Logs,
-    docs: HashMap<u64, (String, dom_query::Document)>,
+    docs: HashMap<u64, (String, dom_query::Document, usize)>,
     nodes: HashMap<u64, (u64, dom_query::NodeId)>,
+    native_bytes: usize,
     next: u64,
 }
 impl Native {
@@ -20,12 +29,67 @@ impl Native {
             logs,
             docs: HashMap::new(),
             nodes: HashMap::new(),
+            native_bytes: 0,
             next: 0,
         }
     }
     pub fn clear(&mut self, scope: &str) {
-        self.docs.retain(|_, (s, _)| s != scope);
+        self.docs.retain(|_, (s, _, _)| s != scope);
         self.nodes.retain(|_, (d, _)| self.docs.contains_key(d));
+        self.native_bytes = self.docs.values().map(|(_, _, charge)| charge).sum::<usize>()
+            + self.nodes.len() * HTML_HANDLE_CHARGE;
+    }
+    fn ensure_native_capacity(&self, charge: usize) -> Result<()> {
+        if self
+            .native_bytes
+            .checked_add(charge)
+            .map_or(true, |total| total > HTML_NATIVE_MEMORY_LIMIT)
+        {
+            return Err(PluginError::invalid("HTML 资源预算超限"));
+        }
+        Ok(())
+    }
+    fn node_handle(&self, doc: u64, node: dom_query::NodeId) -> Option<u64> {
+        self.nodes.iter().find_map(|(handle, (owner, id))| {
+            (*owner == doc && *id == node).then_some(*handle)
+        })
+    }
+    fn handles_for_nodes(
+        &mut self,
+        doc: u64,
+        ids: Vec<dom_query::NodeId>,
+    ) -> Result<Vec<u64>> {
+        if ids.len() > MAX_HTML_SELECTION_RESULTS {
+            return Err(PluginError::invalid("HTML 查询结果超过节点上限"));
+        }
+        let mut new_ids = Vec::new();
+        for id in &ids {
+            if self.node_handle(doc, *id).is_none() && !new_ids.contains(id) {
+                new_ids.push(*id);
+            }
+        }
+        if self
+            .nodes
+            .len()
+            .checked_add(new_ids.len())
+            .map_or(true, |total| total > MAX_HTML_HANDLES)
+        {
+            return Err(PluginError::invalid("HTML 节点句柄预算超限"));
+        }
+        let charge = new_ids
+            .len()
+            .checked_mul(HTML_HANDLE_CHARGE)
+            .ok_or_else(|| PluginError::invalid("HTML 节点句柄预算超限"))?;
+        self.ensure_native_capacity(charge)?;
+        for id in new_ids {
+            self.next += 1;
+            self.nodes.insert(self.next, (doc, id));
+        }
+        self.native_bytes += charge;
+        Ok(ids
+            .into_iter()
+            .map(|id| self.node_handle(doc, id).expect("node handle was inserted"))
+            .collect())
     }
     pub fn sync(&mut self, op: &str, p: Transfer, scope: &str) -> Result<Transfer> {
         let v = p.json();
@@ -280,17 +344,22 @@ impl Native {
                     return Err(PluginError::new("UNSUPPORTED", "HTML 解析需要活动调用"));
                 }
                 let html = string("html")?;
-                if html.len() > 8 * 1024 * 1024 || self.docs.len() >= 16 {
+                if html.len() > 8 * 1024 * 1024 || self.docs.len() >= MAX_HTML_DOCUMENTS {
                     return Err(PluginError::invalid("HTML 资源预算超限"));
                 }
+                let document_charge = HTML_DOCUMENT_BASE_CHARGE
+                    .checked_add(html.len())
+                    .ok_or_else(|| PluginError::invalid("HTML 资源预算超限"))?;
+                self.ensure_native_capacity(document_charge + HTML_HANDLE_CHARGE)?;
                 self.next += 1;
                 let doc = self.next;
                 let d = dom_query::Document::from(html);
                 let root = d.root().id;
-                self.docs.insert(doc, (scope.into(), d));
+                self.docs.insert(doc, (scope.into(), d, document_charge));
                 self.next += 1;
                 let handle = self.next;
                 self.nodes.insert(handle, (doc, root));
+                self.native_bytes += document_charge + HTML_HANDLE_CHARGE;
                 json!(handle)
             }
             "html.node" => {
@@ -301,7 +370,7 @@ impl Native {
                     .nodes
                     .get(&handle)
                     .ok_or_else(|| PluginError::invalid("节点句柄已失效"))?;
-                let (owner, d) = self
+                let (owner, d, _) = self
                     .docs
                     .get(&doc)
                     .ok_or_else(|| PluginError::invalid("文档已失效"))?;
@@ -338,13 +407,20 @@ impl Native {
                                 .select_matcher(&matcher)
                                 .nodes()
                                 .iter()
+                                .take(MAX_HTML_SELECTION_RESULTS + 1)
                                 .map(|n| n.id)
                                 .collect::<Vec<_>>(),
                         );
                         Value::Null
                     }
                     "children" => {
-                        selected = Some(node.element_children().iter().map(|n| n.id).collect());
+                        selected = Some(
+                            node.element_children()
+                                .iter()
+                                .take(MAX_HTML_SELECTION_RESULTS + 1)
+                                .map(|n| n.id)
+                                .collect(),
+                        );
                         Value::Null
                     }
                     "parent" => {
@@ -354,12 +430,7 @@ impl Native {
                     _ => return Err(PluginError::invalid("节点操作无效")),
                 };
                 if let Some(ids) = selected {
-                    let mut handles = vec![];
-                    for id in ids {
-                        self.next += 1;
-                        self.nodes.insert(self.next, (doc, id));
-                        handles.push(self.next);
-                    }
+                    let handles = self.handles_for_nodes(doc, ids)?;
                     if v["op"] == "parent" {
                         json!(handles.first())
                     } else {
@@ -501,3 +572,87 @@ pub(crate) fn aes_transform(
     Ok(data)
 }
 use std::collections::BTreeMap;
+
+#[cfg(test)]
+mod html_resource_tests {
+    use super::*;
+
+    fn call(native: &mut Native, op: &str, value: Value) -> Result<Value> {
+        native
+            .sync(op, Transfer::from_json(value), "call")
+            .map(|value| value.json())
+    }
+
+    fn parse(native: &mut Native, html: String) -> Result<u64> {
+        Ok(call(native, "html.parse", json!({"html": html}))?
+            .as_u64()
+            .unwrap())
+    }
+
+    #[test]
+    fn repeated_selection_reuses_native_handle() {
+        let mut native = Native::new(Default::default());
+        let root = parse(&mut native, "<main><span>safe</span></main>".into()).unwrap();
+        let params = json!({"handle": root, "op": "select", "selector": "span"});
+        let first = call(&mut native, "html.node", params.clone()).unwrap();
+
+        for _ in 0..1000 {
+            assert_eq!(call(&mut native, "html.node", params.clone()).unwrap(), first);
+        }
+
+        assert_eq!(native.nodes.len(), 2);
+        assert_eq!(
+            call(
+                &mut native,
+                "html.node",
+                json!({"handle": root, "op": "text"}),
+            )
+            .unwrap(),
+            json!("safe")
+        );
+    }
+
+    #[test]
+    fn oversized_selection_is_rejected_before_handles_are_added() {
+        let mut native = Native::new(Default::default());
+        let html = format!("<main>{}</main>", "<i></i>".repeat(MAX_HTML_SELECTION_RESULTS + 1));
+        let root = parse(&mut native, html).unwrap();
+
+        let error = call(
+            &mut native,
+            "html.node",
+            json!({"handle": root, "op": "select", "selector": "i"}),
+        )
+        .unwrap_err();
+
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert_eq!(native.nodes.len(), 1);
+    }
+
+    #[test]
+    fn native_budget_rejects_before_document_insertion_and_clear_reclaims_charge() {
+        let mut native = Native::new(Default::default());
+        let root = parse(&mut native, "<p>safe</p>".into()).unwrap();
+        assert!(native.native_bytes > 0);
+        native.clear("call");
+        assert_eq!(native.native_bytes, 0);
+        assert!(native.docs.is_empty());
+        assert!(native.nodes.is_empty());
+        assert_eq!(
+            call(
+                &mut native,
+                "html.node",
+                json!({"handle": root, "op": "text"}),
+            )
+            .unwrap_err()
+            .code,
+            "INVALID_ARGUMENT"
+        );
+
+        native.native_bytes = HTML_NATIVE_MEMORY_LIMIT;
+        let error = parse(&mut native, "<p>blocked</p>".into()).unwrap_err();
+        assert_eq!(error.code, "INVALID_ARGUMENT");
+        assert!(native.docs.is_empty());
+        assert!(native.nodes.is_empty());
+    }
+}

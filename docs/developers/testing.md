@@ -8,6 +8,7 @@
 | 搜索为空 | 字段映射、条目校验、真实 ID |
 | 第二页失败 | 游标、闭包状态、取消 |
 | 图片或视频 403 | 资源请求头、Cookie 提供者、CDN 地址 |
+| 重定向后缺少请求头 | 仅将确认不含凭据的名称加入 redirectHeaders |
 | 刷新无效 | reason:refresh、过期缓存、毫秒有效期 |
 | 页面流不能播 | 匹配解析器、页面是否误标为 MP4 |
 | Android 列表失败 | 相对条目先用“选择列表所在目录”授权，检查文件名、子目录及是否越界；单文件授权不包含兄弟文件 |
@@ -30,7 +31,7 @@
 
 模块顶层专项：`cargo test --manifest-path src-tauri/crates/hpp/Cargo.toml --test module_initialization` 检查顶层 await 挂起、持续微任务、同步死循环和多个短片段的时间边界，并检查预览及仅安装不运行工厂。模块求值与元信息检查共用 5 秒；启用时工厂另有 5 秒预算。
 
-网络调度专项：`cargo test --manifest-path src-tauri/crates/hpp/Cargo.toml --lib network::scheduling_tests` 使用真实 HTTP 慢响应检查匿名 GET 合并、实际 query/有效头、独立取消和超时、认证请求隔离、每主机 4/每插件 6 的响应体并发限制，以及媒体独立队列与共享冷却。`cargo test --manifest-path src-tauri/crates/hpp/Cargo.toml --test media_scheduling --test playback_performance` 检查前台播放打断预取、排队/传输期间跳过新预取、结束后恢复预取，以及 MP4/HLS 缓存复用。
+网络调度专项：`cargo test --manifest-path src-tauri/crates/hpp/Cargo.toml --lib network::scheduling_tests` 使用真实 HTTP 慢响应检查匿名 GET 合并、实际 query/有效头、独立取消和超时、认证请求隔离、跨 origin 允许列表和目标 Cookie、每主机 4/每插件 6 的响应体并发限制，以及媒体独立队列与共享冷却。`cargo test --manifest-path src-tauri/crates/hpp/Cargo.toml --test transport media_redirects_keep_only_explicitly_safe_headers` 检查媒体默认头和流头采用同一跨 origin 边界。`cargo test --manifest-path src-tauri/crates/hpp/Cargo.toml --test media_scheduling --test playback_performance` 检查前台播放打断预取、排队/传输期间跳过新预取、结束后恢复预取，以及 MP4/HLS 缓存复用。
 
 共享刷新专项：`cargo test --manifest-path src-tauri/crates/hpp/Cargo.toml --test transport shared_refresh` 检查同版本并发只解析一次、单个与全部等待者取消、释放会话、失败保留旧映射及重试、旧 HLS 子资源失效和新版本寻址。`node scripts/test-playback-state.mjs` 检查同一会话换版本会重载视频并恢复当前秒数，旧播放请求不能覆盖新状态；`node scripts/test-next-episode.mjs` 检查连播准备的复用与取消。均不替代设备上的播放连续性验收。
 
@@ -76,7 +77,9 @@ Windows 与 Android 的实际验收环境见[实现范围](../plugin-protocol/IM
 
 设置 → 网络 → 代理访问支持跟随系统、自定义与直连。自定义支持 HTTP、HTTPS、SOCKS；保存后新请求生效，已缓冲的视频不会重新下载，必要时刷新播放。测试连接只使用当前草稿，不保存。直连关闭应用层代理，但不会绕过操作系统 VPN / TUN。
 
-系统模式使用 `HGHUB_PROXY` 覆盖值或平台固定代理、代理环境变量；Android 读取系统 HTTP 代理属性，Linux 另支持 GNOME 手动代理。PAC 自动配置脚本不在当前支持范围。代理选择仍保留目标地址与重定向检查。
+严格安全模式只使用经过检查并固定的直连地址或系统 VPN / TUN：系统模式忽略应用层代理，自定义代理的连接请求返回 `NETWORK`，以免代理再次解析目标主机名。需要 HTTP(S)/SOCKS 代理时先关闭严格安全模式；保存的代理设置不会被清除。
+
+关闭严格安全模式后，系统模式使用 `HGHUB_PROXY` 覆盖值或平台固定代理、代理环境变量；Android 读取系统 HTTP 代理属性，Linux 另支持 GNOME 手动代理。PAC 自动配置脚本不在当前支持范围。目标地址、重定向次数与 HTTPS 降级检查仍然生效。
 
 Android 的封面和媒体通过应用内 HTTP 回环服务提供。`scripts/sync-android-network.mjs` 在构建前将受版本管理的网络配置同步到生成工程，只允许 `127.0.0.1` 和 `localhost` 明文连接。重新执行 Android init 后也需同步；验收 release 时检查 APK 内的 manifest 与 XML，不能仅凭 debug 可播放判断 release 正常。
 

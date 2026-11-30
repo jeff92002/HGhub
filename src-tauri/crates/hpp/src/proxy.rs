@@ -157,8 +157,21 @@ pub fn get() -> Value {
 }
 
 /// Construct a route per request so changes apply to existing provider instances.
-/// Reqwest handles Windows/macOS fixed proxies, environment variables and NO_PROXY.
-pub(crate) fn configure(builder: reqwest::ClientBuilder, config: &Config) -> Result<reqwest::ClientBuilder, String> {
+/// Strict mode must keep the validated target addresses authoritative, so it never
+/// attaches an application-layer proxy that could resolve the hostname again.
+pub(crate) fn configure(
+    builder: reqwest::ClientBuilder,
+    config: &Config,
+    strict: bool,
+) -> Result<reqwest::ClientBuilder, String> {
+    if strict {
+        return match config.mode {
+            Mode::Custom => Err(
+                "严格安全模式不允许应用层代理；请使用直连或 VPN / TUN，或关闭严格安全模式".into(),
+            ),
+            Mode::System | Mode::Off => Ok(builder.no_proxy()),
+        };
+    }
     let explicit = match config.mode {
         Mode::Off => return Ok(builder.no_proxy()),
         Mode::Custom => Some(config.url.clone()),
@@ -234,7 +247,7 @@ pub async fn probe(mode: &str, url: &str, target: &str) -> Result<Value, String>
             let addrs = crate::network_policy::resolve_target(&target, strict).await?;
             let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(std::time::Duration::from_secs(8)).resolve_to_addrs(target.host_str().unwrap(), &addrs);
-            let client = configure(builder, &config)?.build().map_err(|_| "无法创建 HTTP 客户端")?;
+            let client = configure(builder, &config, strict)?.build().map_err(|_| "无法创建 HTTP 客户端")?;
             let response = client.get(target.clone()).send().await.map_err(|e| connection_error(&e))?;
             if response.status().is_redirection() && hop < 5 {
                 if let Some(location) = response.headers().get("location").and_then(|s|s.to_str().ok()) {
@@ -341,7 +354,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn custom_routes_through_proxy_and_direct_removes_preconfigured_proxy() {
+    async fn routing_respects_custom_off_and_strict_modes() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         async fn endpoint(body: &'static str) -> (String, tokio::task::JoinHandle<String>) {
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -364,17 +377,37 @@ mod tests {
         }
         let (proxy_address, proxy_request) = endpoint("proxy response").await;
         let custom = Config::for_test("custom", &proxy_address).unwrap();
-        let client = configure(reqwest::Client::builder(), &custom).unwrap().build().unwrap();
+        let client = configure(reqwest::Client::builder(), &custom, false)
+            .unwrap()
+            .build()
+            .unwrap();
         let result = client.get("http://upstream.invalid/video").timeout(std::time::Duration::from_secs(3)).send().await.unwrap();
         assert_eq!(result.text().await.unwrap(), "proxy response");
         assert!(proxy_request.await.unwrap().starts_with("GET http://upstream.invalid/video HTTP/1.1"));
 
         let (origin, origin_request) = endpoint("direct response").await;
         let builder = reqwest::Client::builder().proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap());
-        let client = configure(builder, &Config::for_test("off", "").unwrap()).unwrap().build().unwrap();
+        let client = configure(builder, &Config::for_test("off", "").unwrap(), false)
+            .unwrap()
+            .build()
+            .unwrap();
         let result = client.get(format!("{origin}/cover")).timeout(std::time::Duration::from_secs(3)).send().await.unwrap();
         assert_eq!(result.text().await.unwrap(), "direct response");
         assert!(origin_request.await.unwrap().starts_with("GET /cover HTTP/1.1"));
+
+        let (origin, origin_request) = endpoint("strict direct response").await;
+        let builder = reqwest::Client::builder().proxy(reqwest::Proxy::all("http://127.0.0.1:1").unwrap());
+        let client = configure(builder, &Config::for_test("system", "").unwrap(), true)
+            .unwrap()
+            .build()
+            .unwrap();
+        let result = client.get(format!("{origin}/cover")).timeout(std::time::Duration::from_secs(3)).send().await.unwrap();
+        assert_eq!(result.text().await.unwrap(), "strict direct response");
+        assert!(origin_request.await.unwrap().starts_with("GET /cover HTTP/1.1"));
+        assert_eq!(
+            configure(reqwest::Client::builder(), &custom, true).err().as_deref(),
+            Some("严格安全模式不允许应用层代理；请使用直连或 VPN / TUN，或关闭严格安全模式")
+        );
     }
 
     fn temp_dir() -> PathBuf {

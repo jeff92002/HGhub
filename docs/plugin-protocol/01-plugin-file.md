@@ -63,10 +63,11 @@ export default function (hg) {
 | `description` | 否 | 简介，≤ 500 字符 |
 | `author` | 否 | 作者名 |
 | `homepage` | 否 | 主页或反馈地址 |
-| `updateUrl` | 否 | 检查更新时取回新文件的地址（§5.2） |
+| `updateUrl` | 否 | 检查更新时取回新文件的 HTTPS 地址；本地开发可使用本地文件路径（§5.2） |
 | `kind` | 否 | `source`（默认）或 `resolver`；解析器见 [06 §3](06-capabilities.md) |
 | `matches` | 解析器必需 | 主机模式数组，声明该解析器能处理哪些播放页（写法见 [06 §3](06-capabilities.md)） |
 | `defaultHeaders` | 否 | 媒体请求的默认请求头，优先级见 [05 §7.4](05-content-model.md) |
+| `defaultRedirectHeaders` | 否 | `defaultHeaders` 中可在媒体跨 origin 重定向后继续发送的非凭据请求头名称 |
 | `timeouts` | 否 | 各类调用的时间预算（秒），上限见 [02 §5.2](02-runtime.md) |
 | `features` | 否 | 数组，声明用到的宿主可选特性（如 `["webview"]`），仅供界面提示 |
 | `requires` | 否 | 必需的宿主能力数组：`{ type: "feature" \| "api", name: string }`；如 `{ type: "feature", name: "webview" }` 或 `{ type: "api", name: "html.parse" }`，缺失时保留文件但不可启用 |
@@ -94,6 +95,8 @@ export const meta = {
   id: "demo", name: "示例源", version: "1.0.0", protocol: 1,
   // 90% 的图片与流都要同一个 Referer，逐条写是噪音，写漏一条就是 403
   defaultHeaders: { Referer: "https://www.example.com/", "User-Agent": "Mozilla/5.0 …" },
+  // 该 Referer 不含凭据，允许媒体重定向到 CDN 后继续使用
+  defaultRedirectHeaders: ["Referer"],
   // 上游慢时可以放宽；宿主会夹在上限内（02 §5.2）
   timeouts: { read: 25, playback: 45 },
 };
@@ -101,6 +104,8 @@ export const meta = {
 
 - `defaultHeaders` 只作用于**媒体请求**（图片、播放列表、分片、字幕），不影响 `hg.http` 的接口请求。
   优先级为：条目或流自身的 `headers` > `defaultHeaders` > 宿主默认值（见 [05 §7.4](05-content-model.md)）。
+- `defaultRedirectHeaders` 只列出确认不含凭据、可跨 origin 转发的默认头；未列出的默认头只发给原始
+  origin。`Cookie`、`Authorization`、`Proxy-Authorization` 即使列出也不会跨 origin 转发。
 - `timeouts` 的键为 `read`、`playback`、`login`、`transform`，单位秒。
 
 ### 2.2 设置项
@@ -132,12 +137,14 @@ settings: [
 | --- | --- |
 | 本地 `.js` 文件 | 可一次选择多个 |
 | 本地 `manifest.json` | 按其中的列表批量导入（§4） |
-| URL | 下载后按内容识别单个 JS 插件或 JSON 插件列表，支持无扩展名的下载接口 |
+| HTTPS URL | 下载后按内容识别单个 JS 插件或 JSON 插件列表，支持无扩展名的下载接口 |
 | 粘贴代码 | 以 UTF-8 源码导入单个插件；无来源 URL 时需 `updateUrl` 才能检查更新 |
 
 URL 路径扩展名与 `Content-Type` 仅作提示，不作为拒绝依据。宿主先尝试解析为 JSON 插件列表，
 否则按 JS 模块读取元信息；识别失败时报告具体错误，不把 HTML 错误页保存为插件。
 相对地址以重定向后的最终列表 URL 为基准；下载仍受宿主网络规则与对应文件大小限制约束。
+所有远程插件、列表及更新下载都必须使用 HTTPS；`allowInsecureHttp` 只作用于插件 API 与媒体请求，
+不能放宽插件分发传输。
 
 导入单个插件的流程：
 
@@ -181,7 +188,7 @@ URL 路径扩展名与 `Content-Type` 仅作提示，不作为拒绝依据。宿
 | `name` | 否 | 列表名称 |
 | `description` | 否 | 列表说明 |
 | `plugins` | 是 | 插件条目数组 |
-| `plugins[].url` | 是 | 插件文件地址。可以是绝对 URL，或相对于 `manifest.json` 自身位置的相对路径 |
+| `plugins[].url` | 是 | 插件文件地址。可以是绝对 HTTPS URL，或相对于 `manifest.json` 自身位置的相对路径 |
 | `plugins[].id` | 是 | 与插件文件内 `meta.id` 一致 |
 | `plugins[].name` | 是 | 展示名称 |
 | `plugins[].version` | 是 | 与插件文件内 `meta.version` 一致 |
@@ -197,7 +204,7 @@ URL 路径扩展名与 `Content-Type` 仅作提示，不作为拒绝依据。宿
 - Android 文档提供者的 `content://` 地址不是文件系统路径。相对条目需要用户授权列表所在目录；
   宿主按提供者的文件名逐层查询，不拼接不透明文档 ID。只选择列表文件不授予兄弟文件访问权。
   相对路径不得越出授权目录，也不得借绝对路径、编码分隔符、查询或片段改变文件定位；
-  绝对 HTTP(S) 条目仍按远程下载处理。目录授权属于宿主导入流程，不向插件开放文件访问 API。
+  绝对 HTTPS 条目仍按远程下载处理；HTTP 条目会被拒绝。目录授权属于宿主导入流程，不向插件开放文件访问 API。
 - 用户可以在列表界面勾选要导入的插件，默认全选。
 - 宿主**必须**忽略不认识的字段。
 - 条目数 ≤ 500；文件 ≤ 1 MiB。
@@ -230,6 +237,8 @@ URL 路径扩展名与 `Content-Type` 仅作提示，不作为拒绝依据。宿
 
 - 声明 `meta.updateUrl` 时直接取回该 JS 文件；否则，来源是插件列表时刷新列表并比对条目版本，
   有更高版本再下载；来源是单个 JS 地址时直接取回文件并比对版本。
+- 远程更新地址必须使用 HTTPS。旧版本保存的 HTTP 来源、HTTP 列表和 HTTP `updateUrl` 不会继续下载或安装；
+  本地文件更新地址不经过网络，仍可用于本地开发。
 - 默认由用户手动触发。宿主**可以**提供"启动时自动检查"的开关，自动检查同一地址的间隔不短于 24 小时。
 - 发现新版本后是否自动安装，由用户在设置里决定；默认只提示。自动更新只接受同 ID 的更高版本，
   不自动覆盖同版本或降级；正在播放时延后安装。24 小时间隔只约束自动检查，用户手动检查不受此间隔限制。

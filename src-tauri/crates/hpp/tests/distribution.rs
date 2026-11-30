@@ -1,10 +1,3 @@
-use axum::{
-    body::Body,
-    extract::State,
-    http::{HeaderMap, Response, Uri},
-    routing::get,
-    Router,
-};
 use hghub_hpp::PluginManager;
 use serde_json::json;
 use std::{
@@ -83,6 +76,16 @@ async fn opaque_document_import_preserves_origin_and_isolates_invalid_files() {
 }
 fn code(version: &str) -> String {
     SOURCE.replace("version: \"1.0.0\"", &format!("version: \"{version}\""))
+}
+fn code_with_update_url(version: &str, update_url: &str) -> String {
+    code(version).replacen(
+        "protocol: 1,",
+        &format!(
+            "protocol: 1, updateUrl: {},",
+            serde_json::to_string(update_url).unwrap()
+        ),
+        1,
+    )
 }
 fn keys(preview: &hghub_hpp::manager::ImportPreview) -> Vec<String> {
     preview
@@ -391,83 +394,29 @@ async fn local_manifest_selection_identity_failures_install_only_and_recovery() 
         .ends_with("one.js"));
 }
 
-#[derive(Default)]
-struct Fixture {
-    files: HashMap<String, String>,
-    requests: Vec<(String, HeaderMap)>,
-}
-type Shared = Arc<Mutex<Fixture>>;
-async fn serve(State(state): State<Shared>, uri: Uri, headers: HeaderMap) -> Response<Body> {
-    let path = uri.path().to_string();
-    state.lock().unwrap().requests.push((path.clone(), headers));
-    if path == "/download" {
-        return Response::builder()
-            .status(302)
-            .header("location", "/set/list")
-            .body(Body::empty())
-            .unwrap();
-    }
-    if path == "/slow" {
-        tokio::time::sleep(Duration::from_millis(600)).await;
-    }
-    let content = state.lock().unwrap().files.get(&path).cloned();
-    Response::builder()
-        .status(if content.is_some() { 200 } else { 404 })
-        .body(Body::from(content.unwrap_or_default()))
-        .unwrap()
-}
-async fn server() -> (String, Shared, tokio::task::JoinHandle<()>) {
-    let state: Shared = Default::default();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let router = Router::new()
-        .route("/*path", get(serve))
-        .with_state(state.clone());
-    let task = tokio::spawn(async move {
-        axum::serve(listener, router).await.unwrap();
-    });
-    (base, state, task)
-}
-
 #[tokio::test]
-async fn redirected_url_manifest_numeric_updates_stale_check_and_provenance() {
-    let (base, state, server) = server().await;
-    let list = |version: &str| {
-        json!({"name":"重定向列表","plugins":[{"id":"fixture.source","name":"虚构源","version":version,"url":"plugin"}]}).to_string()
-    };
-    state.lock().unwrap().files.extend([
-        ("/set/list".into(), list("1.9.0")),
-        ("/set/plugin".into(), code("1.9.0")),
-    ]);
+async fn local_update_url_numeric_updates_stale_check_and_provenance() {
     let dir = tempfile::tempdir().unwrap();
+    let files = tempfile::tempdir().unwrap();
     let manager = PluginManager::with_mode(dir.path().into(), Some(false)).unwrap();
-    let source = format!("{base}/download");
+    let source = files.path().join("initial.js");
+    let update = files.path().join("update.js");
+    let source = source.to_string_lossy().into_owned();
+    let update = update.to_string_lossy().into_owned();
+    std::fs::write(&source, code_with_update_url("1.9.0", &update)).unwrap();
+    std::fs::write(&update, code_with_update_url("1.9.0", &update)).unwrap();
     let preview = manager
         .preview_import(vec![source.clone()], "remote")
         .await
         .unwrap();
-    assert_eq!(preview.name, "重定向列表");
-    assert!(preview.items[0].source.ends_with("/set/plugin"));
-    assert!(!state
-        .lock()
-        .unwrap()
-        .requests
-        .iter()
-        .any(|(p, _)| p == "/set/plugin"));
     let report = manager
         .apply_import(&preview.token, keys(&preview), false, false, "install")
         .await
         .unwrap();
     let initial = report.items[0].plugin.as_ref().unwrap();
     assert_eq!(initial.meta.version, "1.9.0");
-    assert_eq!(
-        initial.origin.as_ref().unwrap().manifest.as_ref().unwrap(),
-        &source
-    );
-    state.lock().unwrap().files.extend([
-        ("/set/list".into(), list("1.10.0")),
-        ("/set/plugin".into(), code("1.10.0")),
-    ]);
+    assert_eq!(initial.origin.as_ref().unwrap().location, source);
+    std::fs::write(&update, code_with_update_url("1.10.0", &update)).unwrap();
     let check = manager
         .check_updates(vec!["fixture.source".into()], "update-check")
         .await
@@ -513,10 +462,7 @@ async fn redirected_url_manifest_numeric_updates_stale_check_and_provenance() {
     let updated = updated.items[0].plugin.as_ref().unwrap();
     assert_eq!(updated.meta.version, "1.10.0");
     assert_eq!(updated.status, "disabled");
-    assert_eq!(
-        updated.origin.as_ref().unwrap().manifest.as_ref().unwrap(),
-        &source
-    );
+    assert_eq!(updated.origin.as_ref().unwrap().location, source);
     assert_eq!(
         manager
             .check_updates(vec!["fixture.source".into()], "manual-again")
@@ -526,33 +472,28 @@ async fn redirected_url_manifest_numeric_updates_stale_check_and_provenance() {
             .status,
         "current"
     );
-    assert!(state
-        .lock()
-        .unwrap()
-        .requests
-        .iter()
-        .all(|(_, h)| !h.contains_key("authorization") && !h.contains_key("cookie")));
-    server.abort();
 }
 
 #[tokio::test]
-async fn update_url_precedes_manifest_identity_mismatch_and_download_cancellation() {
-    let (base, state, server) = server().await;
+async fn update_url_precedes_origin_and_plaintext_distribution_is_rejected() {
     let dir = tempfile::tempdir().unwrap();
-    let manager = Arc::new(PluginManager::with_mode(dir.path().into(), Some(false)).unwrap());
-    let initial = SOURCE.replacen(
-        "protocol: 1,",
-        &format!("protocol: 1, allowInsecureHttp: true, updateUrl: '{base}/direct',"),
-        1,
-    );
+    let files = tempfile::tempdir().unwrap();
+    let manager = PluginManager::with_mode(dir.path().into(), Some(false)).unwrap();
+    let direct = files.path().join("direct.js").to_string_lossy().into_owned();
+    let initial = code_with_update_url("1.0.0", &direct);
     manager
-        .import_code(initial, Some(format!("{base}/unused-list")), false)
+        .import_code(
+            initial,
+            Some("https://plugins.example/unused-list".into()),
+            false,
+        )
         .await
         .unwrap();
-    state.lock().unwrap().files.insert(
-        "/direct".into(),
+    std::fs::write(
+        &direct,
         code("1.1.0").replace("fixture.source", "other.identity"),
-    );
+    )
+    .unwrap();
     let check = manager
         .check_updates(vec!["fixture.source".into()], "identity")
         .await
@@ -564,28 +505,70 @@ async fn update_url_precedes_manifest_identity_mismatch_and_download_cancellatio
         .unwrap()
         .message
         .contains("ID 不一致"));
-    assert!(!state
-        .lock()
-        .unwrap()
-        .requests
-        .iter()
-        .any(|(p, _)| p == "/unused-list"));
-    let m = manager.clone();
-    let url = format!("{base}/slow");
-    let waiting = tokio::spawn(async move { m.preview_import(vec![url], "cancel-download").await });
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    manager.cancel("cancel-download").await;
-    assert_eq!(waiting.await.unwrap().err().unwrap().code, "CANCELLED");
-    state
-        .lock()
-        .unwrap()
-        .files
-        .insert("/html".into(), "<!doctype html><title>Error</title>".into());
-    let bad = manager
-        .preview_import(vec![format!("{base}/html")], "html")
+
+    let direct_http = manager
+        .preview_import(
+            vec!["http://plugins.example/plugin.js".into()],
+            "direct-http",
+        )
         .await
         .unwrap();
-    assert!(bad.items[0].error.is_some());
-    assert_eq!(manager.list().await.len(), 1);
-    server.abort();
+    assert!(direct_http.items[0]
+        .error
+        .as_ref()
+        .unwrap()
+        .message
+        .contains("HTTPS"));
+
+    let manifest = files.path().join("manifest.json");
+    std::fs::write(
+        &manifest,
+        json!({"plugins":[{
+            "id":"fixture.plaintext-entry",
+            "name":"Plaintext",
+            "version":"1.0.0",
+            "url":"http://plugins.example/plugin.js"
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let manifest_preview = manager
+        .preview_import(
+            vec![manifest.to_string_lossy().into_owned()],
+            "manifest-http",
+        )
+        .await
+        .unwrap();
+    assert!(manifest_preview.items[0]
+        .error
+        .as_ref()
+        .unwrap()
+        .message
+        .contains("HTTPS"));
+
+    let plaintext_update = SOURCE
+        .replace("fixture.source", "fixture.plaintext-update")
+        .replacen(
+            "protocol: 1,",
+            "protocol: 1, updateUrl: 'http://plugins.example/update.js',",
+            1,
+        );
+    manager
+        .import_code(plaintext_update, None, false)
+        .await
+        .unwrap();
+    let update_check = manager
+        .check_updates(
+            vec!["fixture.plaintext-update".into()],
+            "plaintext-update",
+        )
+        .await
+        .unwrap();
+    assert_eq!(update_check.statuses[0].status, "failed");
+    assert!(update_check.statuses[0]
+        .error
+        .as_ref()
+        .unwrap()
+        .message
+        .contains("HTTPS"));
 }

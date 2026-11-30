@@ -22,7 +22,7 @@ async fn resolver_owns_transforms_headers_cookies_and_subtitles() {
                  headers: HeaderMap| async move {
                     seen.lock().unwrap().push((uri.path().into(), headers));
                     let body = if uri.path() == "/playlist.m3u8" {
-                        "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nsegment.ts\n#EXT-X-ENDLIST\n"
+                        "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nsegment.ts\n#EXTINF:1,\ninvalid-crlf.ts\n#EXTINF:1,\ninvalid-unicode.ts\n#EXTINF:1,\ninvalid-nul.ts\n#EXT-X-ENDLIST\n"
                     } else {
                         "fixture-resource"
                     };
@@ -38,17 +38,24 @@ async fn resolver_owns_transforms_headers_cookies_and_subtitles() {
     });
     let dir = tempfile::tempdir().unwrap();
     let m = Arc::new(PluginManager::with_mode(dir.path().into(), Some(false)).unwrap());
-    let source=SOURCE.replace("allowInsecureHttp: true,","allowInsecureHttp: true,defaultHeaders:{'X-Provider':'source','Cookie':'source=default'},").replace("return {streams:[{url:\"https://media.example/movie.mp4\",format:\"progressive\"}]};",&format!(r#"return {{streams:[{{kind:"page",url:"{base}/page",headers:{{Authorization:"source-secret",Cookie:"source=secret"}}}}],subtitles:[{{url:"{base}/source.vtt",format:"vtt"}}]}};"#));
+    let source=SOURCE.replace("allowInsecureHttp: true,","allowInsecureHttp: true,defaultHeaders:{'X-Provider':'source','X-Api-Key':'source-default-secret','Cookie':'source=default'},").replace("return {streams:[{url:\"https://media.example/movie.mp4\",format:\"progressive\"}]};",&format!(r#"return {{streams:[{{kind:"page",url:"{base}/page",headers:{{Authorization:"source-secret",Cookie:"source=secret","Proxy-Authorization":"proxy-secret","X-Auth-Token":"stream-secret"}},resolverHeaders:{{Referer:"https://source.example/","Proxy-Authorization":"never-forward"}}}}],subtitles:[{{url:"{base}/source.vtt",format:"vtt"}}]}};"#));
     let resolver = format!(
         r#"
       export const meta={{id:"fixture.resolver",name:"虚构解析器",kind:"resolver",version:"1.0.0",protocol:1,matches:["127.0.0.1"],allowInsecureHttp:true,defaultHeaders:{{"X-Provider":"resolver"}}}};
       export default hg=>({{
         resolver:{{async resolve(params){{
-          if(params.headers.authorization||params.headers.cookie)throw new Error("source credentials leaked");
+          if(JSON.stringify(params.headers)!==JSON.stringify({{referer:"https://source.example/"}}))throw new Error("unexpected source headers");
           await hg.cookies.set({{url:"{base}",cookie:{{name:"resolver",value:"owned"}}}});
           return {{streams:[{{url:"{base}/playlist.m3u8",format:"hls",transforms:{{segment:{{type:"plugin",name:"mark"}}}}}}],subtitles:[{{url:"{base}/resolver.vtt",format:"vtt",default:true}}]}};
         }}}},
-        transformResource({{name,data}}){{if(name!=="mark")throw new Error("wrong transform");return {{data:hg.codec.utf8Encode("resolver:"+hg.codec.utf8Decode(data))}};}}
+        transformResource({{name,data,url}}){{
+          if(name!=="mark")throw new Error("wrong transform");
+          let contentType="application/x-resolver";
+          if(url.endsWith("/invalid-crlf.ts"))contentType="text/plain\r\nx-injected: yes";
+          if(url.endsWith("/invalid-unicode.ts"))contentType="text/雪";
+          if(url.endsWith("/invalid-nul.ts"))contentType="text/plain\u0000";
+          return {{data:hg.codec.utf8Encode("resolver:"+hg.codec.utf8Decode(data)),contentType}};
+        }}
       }});
     "#
     );
@@ -76,18 +83,56 @@ async fn resolver_owns_transforms_headers_cookies_and_subtitles() {
         .text()
         .await
         .unwrap();
-    let segment = playlist.lines().find(|l| l.starts_with("http")).unwrap();
+    let segments = playlist
+        .lines()
+        .filter(|line| line.starts_with("http"))
+        .collect::<Vec<_>>();
+    assert_eq!(segments.len(), 4);
+    let transformed = "resolver:fixture-resource";
+    let response = client.get(segments[0]).send().await.unwrap();
+    assert_eq!(response.headers()["content-type"], "application/x-resolver");
+    assert_eq!(response.text().await.unwrap(), transformed);
+    let head = client.head(segments[0]).send().await.unwrap();
+    assert_eq!(head.status(), 200);
+    assert_eq!(head.headers()["content-type"], "application/x-resolver");
     assert_eq!(
-        client
-            .get(segment)
-            .send()
-            .await
-            .unwrap()
-            .text()
-            .await
-            .unwrap(),
-        "resolver:fixture-resource"
+        head.headers()["content-length"],
+        transformed.len().to_string()
     );
+    assert!(head.bytes().await.unwrap().is_empty());
+    let range = client
+        .get(segments[0])
+        .header("range", "bytes=0-7")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(range.status(), 206);
+    assert_eq!(range.headers()["content-type"], "application/x-resolver");
+    assert_eq!(
+        range.headers()["content-range"],
+        format!("bytes 0-7/{}", transformed.len())
+    );
+    assert_eq!(range.text().await.unwrap(), "resolver");
+    let unsatisfied = client
+        .get(segments[0])
+        .header("range", "bytes=999-")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unsatisfied.status(), 416);
+    assert_eq!(
+        unsatisfied.headers()["content-range"],
+        format!("bytes */{}", transformed.len())
+    );
+    for segment in &segments[1..] {
+        let response = client.get(*segment).send().await.unwrap();
+        assert_eq!(response.status(), 502);
+        assert_eq!(
+            response.text().await.unwrap(),
+            "资源变换返回的 contentType 无效"
+        );
+    }
+    assert_eq!(client.get(segments[0]).send().await.unwrap().status(), 200);
     for track in prepared.playback["subtitles"].as_array().unwrap() {
         assert_eq!(
             client
@@ -102,6 +147,7 @@ async fn resolver_owns_transforms_headers_cookies_and_subtitles() {
     for (path, headers) in requests.lock().unwrap().iter() {
         if path == "/source.vtt" {
             assert_eq!(headers["x-provider"], "source");
+            assert_eq!(headers["x-api-key"], "source-default-secret");
             assert_eq!(headers["cookie"], "source=default");
         } else {
             assert_eq!(headers["x-provider"], "resolver");

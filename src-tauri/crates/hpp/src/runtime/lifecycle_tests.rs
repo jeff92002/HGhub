@@ -59,3 +59,76 @@ async fn interrupted_runtime_skips_dispose() {
         .any(|entry| entry["text"] == "must not run"));
     drop(dir);
 }
+
+#[tokio::test]
+async fn promise_jobs_respect_the_total_call_deadline() {
+    let dir = tempfile::tempdir().unwrap();
+    let meta = Meta::parse(json!({
+        "id": "fixture.call-deadline",
+        "name": "Call deadline",
+        "version": "1.0.0",
+        "protocol": 1
+    }))
+    .unwrap();
+    let store = Arc::new(Store::open(dir.path().join("store.json")).unwrap());
+    let network = Arc::new(
+        Network::new(
+            meta.clone(),
+            dir.path().into(),
+            Some(false),
+            Default::default(),
+        )
+        .unwrap(),
+    );
+    let source = format!(
+        r#"export const meta={};
+export default hg=>({{media:{{
+  async getDetail({{jobs,workMs}}){{
+    for(let i=0;i<jobs;i++){{
+      await Promise.resolve();
+      const until=Date.now()+workMs;while(Date.now()<until){{}}
+    }}
+    return {{jobs}};
+  }},
+  resolvePlayback(){{}}
+}}}});"#,
+        serde_json::to_string(&meta).unwrap()
+    );
+    let worker = Worker::spawn(
+        source,
+        meta,
+        json!({}),
+        Value::Null,
+        store,
+        network,
+        Default::default(),
+        Default::default(),
+        None,
+    )
+    .await
+    .unwrap();
+
+    let result = worker
+        .call(
+            "short-chain".into(),
+            "media.getDetail".into(),
+            Transfer::from_json(json!({"jobs":32,"workMs":0})),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.json()["jobs"], 32);
+
+    let started = Instant::now();
+    let error = worker
+        .call(
+            "long-chain".into(),
+            "media.getDetail".into(),
+            Transfer::from_json(json!({"jobs":256,"workMs":20})),
+            Duration::from_millis(100),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "TIMEOUT");
+    assert!(started.elapsed() < Duration::from_secs(1));
+}

@@ -13,14 +13,21 @@ use std::{
 };
 const SOURCE: &str = include_str!("fixtures/synthetic.js");
 type Requests = Arc<Mutex<Vec<(String, HeaderMap)>>>;
+#[derive(Clone)]
+struct FixtureState {
+    seen: Requests,
+    cross_origin: String,
+}
 
 async fn fixture(
-    State(seen): State<Requests>,
+    State(state): State<FixtureState>,
     method: Method,
     uri: Uri,
     headers: HeaderMap,
 ) -> Response<Body> {
-    seen.lock()
+    state
+        .seen
+        .lock()
         .unwrap()
         .push((uri.to_string(), headers.clone()));
     let mut out = Response::builder();
@@ -28,6 +35,7 @@ async fn fixture(
         "/cookie"=>{out=out.header("set-cookie","login=fixture; Path=/; HttpOnly").header("content-type","application/json");json!({"cookie":headers.get("cookie").and_then(|v|v.to_str().ok()).unwrap_or("")}).to_string()},
         "/slow"=>{tokio::time::sleep(Duration::from_millis(300)).await;"slow".into()},
         "/start"=>return out.status(302).header("location","/hls/master.m3u8?signature=master").body(Body::empty()).unwrap(),
+        "/cross-start"=>return out.status(302).header("location",&state.cross_origin).body(Body::empty()).unwrap(),
         "/hls/master.m3u8"=>"#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",URI=\"audio.m3u8?audio=1\"\n#EXT-X-STREAM-INF:BANDWIDTH=100000,AUDIO=\"a\"\nvariant.m3u8?variant=2\n".into(),
         "/hls/variant.m3u8"|"/hls/audio.m3u8"=>"#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin?key=3\"\n#EXT-X-MAP:URI=\"init.mp4?init=4\"\n#EXTINF:1,\nsegment.ts?segment=5\n#EXT-X-ENDLIST\n".into(),
         "/movie.mp4"=>{
@@ -51,11 +59,16 @@ async fn fixture(
 }
 async fn server() -> (String, Requests, tokio::task::JoinHandle<()>) {
     let seen: Requests = Default::default();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let base = format!("http://127.0.0.1:{port}");
+    let state = FixtureState {
+        seen: seen.clone(),
+        cross_origin: format!("http://127.0.0.2:{port}/cross-target"),
+    };
     let router = Router::new()
         .route("/*path", any(fixture))
-        .with_state(seen.clone());
+        .with_state(state);
     let task = tokio::spawn(async move {
         axum::serve(listener, router).await.unwrap();
     });
@@ -536,6 +549,70 @@ async fn progressive_range_head_and_release() {
     assert_eq!(client.get(&media.url).send().await.unwrap().status(), 404);
     task.abort();
 }
+
+#[tokio::test]
+async fn media_redirects_keep_only_explicitly_safe_headers() {
+    let (base, seen, task) = server().await;
+    let dir = tempfile::tempdir().unwrap();
+    let m = manager(&dir);
+    let source = format!(
+        r#"
+      export const meta={{
+        id:"fixture.redirect-headers",name:"Redirect headers",version:"1.0.0",protocol:1,
+        allowInsecureHttp:true,
+        defaultHeaders:{{
+          Authorization:"source-auth",Cookie:"source=explicit",
+          "Proxy-Authorization":"proxy-auth","X-Api-Key":"api-secret",
+          Referer:"https://source.example/"
+        }},
+        defaultRedirectHeaders:["Referer"]
+      }};
+      export default hg=>({{media:{{
+        getDetail(){{return {{id:"one",title:"One",playlists:[{{id:"main",episodes:[]}}]}};}},
+        resolvePlayback(){{return {{streams:[{{
+          url:"{base}/cross-start",format:"progressive",
+          headers:{{"X-Auth-Token":"token-secret","X-Trace":"trace"}},
+          redirectHeaders:["X-Trace","Proxy-Authorization"]
+        }}]}};}}
+      }}}});
+    "#
+    );
+    m.import_code(source, None, false).await.unwrap();
+    let media = m
+        .prepare_media("fixture.redirect-headers", params(), 0, None, "prepare".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        reqwest::get(&media.url).await.unwrap().text().await.unwrap(),
+        "fixture-resource"
+    );
+    let requests = seen.lock().unwrap();
+    let initial = &requests
+        .iter()
+        .find(|(path, _)| path == "/cross-start")
+        .unwrap()
+        .1;
+    assert_eq!(initial["x-api-key"], "api-secret");
+    assert_eq!(initial["x-auth-token"], "token-secret");
+    let redirected = &requests
+        .iter()
+        .find(|(path, _)| path == "/cross-target")
+        .unwrap()
+        .1;
+    assert_eq!(redirected["referer"], "https://source.example/");
+    assert_eq!(redirected["x-trace"], "trace");
+    for name in [
+        "authorization",
+        "cookie",
+        "proxy-authorization",
+        "x-api-key",
+        "x-auth-token",
+    ] {
+        assert!(!redirected.contains_key(name));
+    }
+    task.abort();
+}
+
 #[tokio::test]
 async fn hls_redirect_master_keys_maps_and_queries() {
     let (base, seen, task) = server().await;

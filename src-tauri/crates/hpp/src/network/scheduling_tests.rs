@@ -12,6 +12,7 @@ use tokio::sync::Semaphore;
 struct Fixture {
     seen: Mutex<Vec<(String, HeaderMap)>>,
     release: Semaphore,
+    cross_origin: String,
 }
 
 async fn serve(
@@ -25,6 +26,13 @@ async fn serve(
         return response
             .status(302)
             .header("location", "/private")
+            .body(Body::empty())
+            .unwrap();
+    }
+    if uri.path() == "/cross-origin-redirect" {
+        return response
+            .status(302)
+            .header("location", &state.cross_origin)
             .body(Body::empty())
             .unwrap();
     }
@@ -48,12 +56,14 @@ async fn serve(
 }
 
 async fn fixture() -> (String, Arc<Fixture>, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
     let state = Arc::new(Fixture {
         seen: Default::default(),
         release: Semaphore::new(0),
+        cross_origin: format!("http://127.0.0.2:{port}/private"),
     });
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:0").await.unwrap();
-    let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let base = format!("http://127.0.0.1:{port}");
     let router = Router::new()
         .route("/*path", any(serve))
         .with_state(state.clone());
@@ -244,6 +254,70 @@ async fn shared_waiters_keep_own_timeout_and_credentials_never_merge() {
 }
 
 #[tokio::test]
+async fn cross_origin_redirects_keep_only_explicitly_safe_headers() {
+    let (base, fixture, server) = fixture().await;
+    let other = base.replace("127.0.0.1", "127.0.0.2");
+    let dir = tempfile::tempdir().unwrap();
+    let network = network(dir.path());
+    network
+        .cookies(
+            "set",
+            json!({"url":format!("{other}/private"),"cookie":{"name":"destination","value":"owned","path":"/private"}}),
+        )
+        .unwrap();
+    let request = fetch(
+        &network,
+        json!({
+            "url":format!("{base}/cross-origin-redirect"),
+            "headers":{
+                "Authorization":"source-auth",
+                "Cookie":"source=explicit",
+                "Proxy-Authorization":"proxy-auth",
+                "X-Api-Key":"api-secret",
+                "X-Auth-Token":"token-secret",
+                "Referer":"https://source.example/",
+                "X-Trace":"trace"
+            },
+            "redirectHeaders":["Referer","X-Trace","Proxy-Authorization"]
+        }),
+        &CancellationToken::new(),
+    );
+    until(|| {
+        fixture
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(path, _)| path == "/private")
+    })
+    .await;
+    let seen = fixture.seen.lock().unwrap();
+    let initial = &seen
+        .iter()
+        .find(|(path, _)| path == "/cross-origin-redirect")
+        .unwrap()
+        .1;
+    assert_eq!(initial["x-api-key"], "api-secret");
+    assert_eq!(initial["x-auth-token"], "token-secret");
+    let redirected = &seen.iter().find(|(path, _)| path == "/private").unwrap().1;
+    assert_eq!(redirected["referer"], "https://source.example/");
+    assert_eq!(redirected["x-trace"], "trace");
+    assert_eq!(redirected["cookie"], "destination=owned");
+    for name in [
+        "authorization",
+        "proxy-authorization",
+        "x-api-key",
+        "x-auth-token",
+    ] {
+        assert!(!redirected.contains_key(name));
+    }
+    drop(seen);
+    fixture.release.add_permits(1);
+    request.await.unwrap().unwrap();
+    server.abort();
+}
+
+#[tokio::test]
 async fn api_limits_cover_bodies_and_leave_other_hosts_and_media_available() {
     let (base, fixture, server) = fixture().await;
     let other = base.replace("127.0.0.1", "127.0.0.2");
@@ -291,6 +365,7 @@ async fn api_limits_cover_bodies_and_leave_other_hosts_and_media_available() {
             None,
             true,
             true,
+            Default::default(),
             Queue::Media,
             &cancel,
         ),
@@ -359,6 +434,7 @@ async fn cooldown_is_shared_across_plugins_and_queues_and_cancellation_removes_q
                 None,
                 false,
                 true,
+                Default::default(),
                 queue,
                 &cancel,
             )

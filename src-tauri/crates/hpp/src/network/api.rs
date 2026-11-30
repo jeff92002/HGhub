@@ -197,6 +197,7 @@ impl Network {
         body: Option<Vec<u8>>,
         cookies: bool,
         follow: bool,
+        redirect_headers: HeaderNames,
         max: usize,
         cancel: &CancellationToken,
     ) -> Result<Arc<BufferedResponse>> {
@@ -204,8 +205,7 @@ impl Network {
         for hop in 0..=5 {
             target.set_fragment(None);
             if target.origin() != initial {
-                headers.remove("authorization");
-                headers.remove("cookie");
+                retain_redirect_headers(&mut headers, &redirect_headers);
             }
             let outgoing = self.outgoing(
                 target.clone(),
@@ -264,8 +264,7 @@ impl Network {
     ) -> Result<Arc<BufferedResponse>> {
         self.check_cooldown(outgoing.target.host_str().unwrap())?;
         if outgoing.method != Method::GET
-            || outgoing.headers.contains_key("authorization")
-            || outgoing.headers.contains_key("cookie")
+            || has_credential_headers(&outgoing.headers)
         {
             return self.read_hop(outgoing, follow, max, cancel).await;
         }

@@ -182,7 +182,7 @@ method(params: object, ctx: CallContext): T | Promise<T>
 
 | 资源 | 预算 | 性质 |
 | --- | --- | --- |
-| 堆内存 | 64 MiB / 插件 | HGhub 默认；包含绑定的 HTML 文档等宿主资源占用 |
+| 运行时内存 | 64 MiB / 插件 | HGhub 默认；包含 QuickJS 堆与绑定的 HTML 文档、节点句柄等宿主资源占用 |
 | 调用栈 | 1 MiB | HGhub 默认 |
 | 单段同步执行（两次让出事件循环之间） | 1 秒 | HGhub 默认，中断后重建运行时 |
 | 在途调用 | 8，排队 32 | HGhub 默认（§5.3） |

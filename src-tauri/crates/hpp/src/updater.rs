@@ -54,6 +54,7 @@ struct Queued {
     candidate: Candidate,
     base_hash: String,
     instance: String,
+    generation: String,
 }
 pub(super) struct Updater {
     root: PathBuf,
@@ -108,6 +109,17 @@ impl Updater {
     fn queue_path(&self, id: &str) -> Result<PathBuf> {
         Meta::parse(json!({"id":id,"name":id,"version":"0.0.1","protocol":1}))?;
         Ok(self.root.join(".updates").join(format!("{id}.json")))
+    }
+    pub(super) fn revoke(&self, id: &str) -> Result<()> {
+        let path = self.queue_path(id)?;
+        match std::fs::remove_file(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        self.change(|s| {
+            s.items.remove(id);
+        })
     }
     // Reserve before I/O, including failed/cancelled attempts. Manual checks never consult this gate.
     pub(super) fn reserve(
@@ -234,10 +246,7 @@ impl PluginManager {
         Ok(self.update_state())
     }
     pub fn dismiss_update(&self, id: &str) -> Result<UpdateState> {
-        self.updater.change(|s| {
-            s.items.remove(id);
-        })?;
-        let _ = std::fs::remove_file(self.updater.queue_path(id)?);
+        self.updater.revoke(id)?;
         Ok(self.update_state())
     }
     pub async fn subscription_refresh(&self, id: &str, request_id: &str) -> Result<ImportPreview> {
@@ -260,6 +269,7 @@ impl PluginManager {
             let queued = Queued {
                 candidate: candidate.clone(),
                 instance: self.updater.instance.clone(),
+                generation: plugin.entry.generation.clone(),
                 base_hash: hash(&std::fs::read(
                     self.root.join(&candidate.info.id).join("plugin.js"),
                 )?),
@@ -359,16 +369,22 @@ impl PluginManager {
                 let bytes = std::fs::read(self.updater.queue_path(&item.id)?)?;
                 let mut queued: Queued = serde_json::from_slice(&bytes)
                     .map_err(|_| PluginError::invalid("暂存更新损坏，请重新检查"))?;
+                super::distribution::validate_candidate_transport(&queued.candidate)?;
                 let plugin = self.get(&item.id).await?;
-                let (version, revision) = {
+                let (version, revision, generation) = {
                     let p = plugin.lock().await;
-                    (p.entry.meta.version.clone(), p.revision.clone())
+                    (
+                        p.entry.meta.version.clone(),
+                        p.revision.clone(),
+                        p.entry.generation.clone(),
+                    )
                 };
                 if model::version(&version)? >= model::version(&item.version)? {
                     return Ok(None);
                 }
                 if queued.candidate.info.id != item.id
                     || queued.candidate.info.version != item.version
+                    || queued.generation != generation
                     || queued.base_hash
                         != hash(&std::fs::read(self.root.join(&item.id).join("plugin.js"))?)
                 {

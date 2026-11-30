@@ -243,7 +243,23 @@ fn playback_option_validation_discards_bad_rows_and_strips_unknown_fields() {
         "streams":[{"url":"https://media.example/a","format":"progressive","label":{"bad":true}},
           {"url":"https://media.example/b","format":"progressive","height":1080,"codec":"h264","label":"高清"}],
         "servers":[{"id":"a","label":"主线","secret":"discard"},{"id":"a","label":"重复"},{"id":2}],
+        "subtitles":[{"url":"https://media.example/missing"},
+          {"url":"https://media.example/null","format":null},
+          {"url":"https://media.example/numeric","format":1},
+          {"url":"https://media.example/unknown","format":"ssa"},
+          {"url":"https://media.example/language","format":"vtt","language":1},
+          {"url":"https://media.example/label","format":"srt","label":false},
+          {"url":"https://media.example/default","format":"ass","default":"yes"},
+          {"url":"https://media.example/headers","format":"vtt","headers":{"X-Test":1}},
+          {"url":"https://media.example/valid.vtt","format":"vtt","language":"en"},
+          {"url":"https://media.example/valid.srt","format":"srt","label":"English"},
+          {"url":"https://media.example/valid.ass","format":"ass","default":true}],
     }),false).unwrap();
     assert_eq!(result["streams"].as_array().unwrap().len(), 1);
     assert_eq!(result["servers"], json!([{"id":"a","label":"主线"}]));
+    assert_eq!(result["subtitles"], json!([
+        {"url":"https://media.example/valid.vtt","format":"vtt","language":"en"},
+        {"url":"https://media.example/valid.srt","format":"srt","label":"English"},
+        {"url":"https://media.example/valid.ass","format":"ass","default":true}
+    ]));
 }
