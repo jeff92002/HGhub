@@ -415,7 +415,8 @@ async fn local_update_url_numeric_updates_stale_check_and_provenance() {
         .unwrap();
     let initial = report.items[0].plugin.as_ref().unwrap();
     assert_eq!(initial.meta.version, "1.9.0");
-    assert_eq!(initial.origin.as_ref().unwrap().location, source);
+    let expected_origin = std::fs::canonicalize(&source).unwrap();
+    assert_eq!(std::path::Path::new(&initial.origin.as_ref().unwrap().location), expected_origin);
     std::fs::write(&update, code_with_update_url("1.10.0", &update)).unwrap();
     let check = manager
         .check_updates(vec!["fixture.source".into()], "update-check")
@@ -462,7 +463,7 @@ async fn local_update_url_numeric_updates_stale_check_and_provenance() {
     let updated = updated.items[0].plugin.as_ref().unwrap();
     assert_eq!(updated.meta.version, "1.10.0");
     assert_eq!(updated.status, "disabled");
-    assert_eq!(updated.origin.as_ref().unwrap().location, source);
+    assert_eq!(std::path::Path::new(&updated.origin.as_ref().unwrap().location), expected_origin);
     assert_eq!(
         manager
             .check_updates(vec!["fixture.source".into()], "manual-again")
