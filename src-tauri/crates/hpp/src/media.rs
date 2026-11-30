@@ -1276,6 +1276,9 @@ async fn proxy_upstream(
                 );
                 let result = tokio::select! {_=session.cancel.cancelled()=>return Err(PluginError::cancelled()),v=call=>v?};
                 if let Some(v) = result.json()["contentType"].as_str() {
+                    if !v.is_ascii() {
+                        return Err(PluginError::invalid("资源变换返回的 contentType 无效"));
+                    }
                     content_type = HeaderValue::from_str(v)
                         .map_err(|_| PluginError::invalid("资源变换返回的 contentType 无效"))?;
                 }
