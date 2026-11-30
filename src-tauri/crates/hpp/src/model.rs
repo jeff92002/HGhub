@@ -568,7 +568,7 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
                 if s.get("default").is_some_and(|v| !v.is_boolean()) {
                     return Err(PluginError::internal("字幕 default 必须为布尔值"));
                 }
-                crate::network::headers(&s["headers"])?;
+                crate::network::headers(s.get("headers").unwrap_or(&Value::Null))?;
                 keep(
                     &mut s,
                     &[
