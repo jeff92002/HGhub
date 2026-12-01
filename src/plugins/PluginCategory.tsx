@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useStore } from "../store";
-import { ISearch, IPlayF } from "../icons";
+import { ISearch, IPlayF, IChevR } from "../icons";
 import { isMobile } from "../environment";
 import { EmptySources, FilterControls, Notice, type OpenMedia } from "./BrowsePages";
 import { useHost } from "./HostContext";
@@ -76,25 +76,58 @@ function CategoryDirectory({ labels, selected, select }: {
   labels: Map<string, string>; selected: string; select: (name: string) => void;
 }) {
   const active = useRef<HTMLButtonElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const [edges, setEdges] = useState({left:false, right:false});
+  const contents = JSON.stringify([...labels]);
   useLayoutEffect(() => {
-    const button = active.current;
-    if (!button) return;
+    const button = active.current, toolbar = bar.current;
+    if (!button || !toolbar) return;
     const row = button.parentElement!;
+    const measure = () => {
+      const left = row.scrollLeft > 1;
+      const right = row.scrollWidth - row.clientWidth - row.scrollLeft > 1;
+      setEdges(old => old.left === left && old.right === right ? old : {left,right});
+    };
     const reveal = () => {
       const item = button.getBoundingClientRect(), bounds = row.getBoundingClientRect();
       if (item.left < bounds.left) row.scrollLeft += item.left - bounds.left;
       else if (item.right > bounds.right) row.scrollLeft += Math.min(item.left - bounds.left, item.right - bounds.right);
+      measure();
+    };
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return;
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? parseFloat(getComputedStyle(button).lineHeight) :
+        event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? row.clientWidth : 1;
+      const before = row.scrollLeft;
+      row.scrollLeft += event.deltaY * unit;
+      if (row.scrollLeft !== before) event.preventDefault();
     };
     reveal();
     const observer = new ResizeObserver(reveal);
     observer.observe(row);
-    return () => observer.disconnect();
-  }, [selected]);
+    for (const chip of row.children) observer.observe(chip);
+    toolbar.addEventListener("wheel", wheel, {passive:false});
+    row.addEventListener("scroll", measure, {passive:true});
+    return () => {
+      observer.disconnect();
+      toolbar.removeEventListener("wheel", wheel);
+      row.removeEventListener("scroll", measure);
+    };
+  }, [selected, contents]);
+  const move = (direction: number) => {
+    const row = active.current?.parentElement;
+    if (row) row.scrollLeft += direction * Math.max(1, Math.round(row.clientWidth * 0.8));
+  };
   const items = [["", labels.has("全部") ? "全部概覽" : "全部"], ...labels];
-  return <ScrollableCategoryRow className="hg-directory" label="分類目錄">
-    {items.map(([key,label]) => <button key={key} ref={selected === key ? active : undefined}
-      aria-pressed={selected === key} onClick={() => select(key)}>{label}</button>)}
-  </ScrollableCategoryRow>;
+  return <div className="hg-directory-bar" ref={bar}>
+    <button className="hg-directory-arrow hg-directory-left" aria-label="向左捲動分類" disabled={!edges.left} onClick={() => move(-1)}><IChevR size={18}/></button>
+    <ScrollableCategoryRow className="hg-directory" label="分類目錄">
+      {items.map(([key,label]) => <button key={key} ref={selected === key ? active : undefined}
+        aria-pressed={selected === key} onClick={() => select(key)}>{label}</button>)}
+    </ScrollableCategoryRow>
+    <button className="hg-directory-arrow hg-directory-right" aria-label="向右捲動分類" disabled={!edges.right} onClick={() => move(1)}><IChevR size={18}/></button>
+    {(edges.left || edges.right) && <p className="hg-directory-hint">用滑鼠滾輪或按左右箭嘴，查看更多分類。</p>}
+  </div>;
 }
 
 function CategoryListing({ branch, preview, publish }: { branch: Branch; preview: boolean; publish: Publish }) {

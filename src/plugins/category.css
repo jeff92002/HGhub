@@ -5,7 +5,24 @@
   scrollbar-width:thin;scrollbar-color:var(--p-s4) transparent;user-select:none
 }
 .hg-sources {flex:0 0 auto;padding:4px 24px 12px}
-.hg-directory {padding:5px 3px;margin-bottom:14px}
+.hg-directory-bar {
+  display:grid;grid-template-columns:36px minmax(0,1fr) 36px;align-items:center;
+  grid-template-areas:"left chips right" "hint hint hint";column-gap:8px;margin-bottom:14px
+}
+.hg-directory {grid-area:chips;padding:5px 3px}
+.hg-catalog button.hg-directory-arrow {
+  width:36px;height:40px;display:grid;place-items:center;padding:0;border-radius:8px;
+  border:1px solid var(--p-mut);background:var(--p-s2);color:var(--p-on);cursor:pointer
+}
+.hg-catalog button.hg-directory-arrow:enabled:hover {background:var(--p-s3);border-color:var(--p-primary)}
+.hg-catalog button.hg-directory-arrow:disabled {opacity:.44;cursor:default}
+.hg-directory-left {grid-area:left}.hg-directory-left svg {transform:rotate(180deg)}
+.hg-directory-right {grid-area:right}
+.hg-directory-bar .hg-directory-hint {grid-area:hint;font-size:14px;line-height:1.4;margin:2px 0;color:var(--p-mut)}
+@container(max-width:340px) {
+  .hg-directory-bar {grid-template-areas:"left hint right" "chips chips chips";row-gap:4px}
+  .hg-directory-hint {text-align:center}
+}
 .hg-catalog :is(.hg-sources,.hg-directory) button {
   flex:none;white-space:nowrap;font:inherit;font-size:18px;font-weight:550;line-height:1.4;
   padding:8px 12px;border:0;border-radius:var(--r-sm);color:var(--p-on);background:var(--p-s1)

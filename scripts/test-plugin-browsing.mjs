@@ -121,6 +121,19 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   const pane = await page.locator(".hg-film-detail").boundingBox();
   assert(Math.abs((await page.locator(".hg-catalog-cover").boundingBox()).width - pane.width) <= 2, "Narrow cover fills the details pane");
   assert(pane.y + pane.height <= (await page.locator(".hg-results").boundingBox()).y + 1, "Narrow screens place details above the list");
+  const left = page.getByRole("button",{name:"向左捲動分類"});
+  const right = page.getByRole("button",{name:"向右捲動分類"});
+  await directory.evaluate(row=>{row.scrollLeft=0;});
+  await page.waitForFunction(()=>document.querySelector(".hg-directory-left").disabled);
+  await right.click();
+  await page.waitForFunction(()=>document.querySelector(".hg-directory").scrollLeft>0);
+  await left.click();
+  await page.waitForFunction(()=>document.querySelector(".hg-directory").scrollLeft===0);
+  await directory.hover();
+  await page.mouse.wheel(0,110);
+  await page.waitForFunction(()=>document.querySelector(".hg-directory").scrollLeft>30);
+  await page.mouse.wheel(0,-200);
+  await page.waitForFunction(()=>document.querySelector(".hg-directory").scrollLeft===0);
   const strip = await directory.boundingBox();
   const startX = strip.x + strip.width * 0.8, y = strip.y + strip.height / 2;
   await page.mouse.move(startX, y);
@@ -141,12 +154,13 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
       const strip = row.getBoundingClientRect();
       const grid = document.querySelector(".hg-category-layout").getBoundingClientRect();
       return active.left >= strip.left - 1 && active.right <= strip.right + 1 &&
-        Math.abs(strip.left-grid.left) <= 1 && Math.abs(strip.width-grid.width) <= 1;
+        Math.abs(row.parentElement.getBoundingClientRect().left-grid.left) <= 1 && Math.abs(row.parentElement.getBoundingClientRect().width-grid.width) <= 1;
     });
   }
   await page.setViewportSize({width:900,height:700});
   await directory.getByRole("button",{name:"分頁短劇",exact:true}).click();
   await page.waitForFunction(()=>new Set([...document.querySelectorAll(".hg-film-row .hg-film-source")].map(el=>el.textContent)).size===2);
+  await page.locator(".hg-directory-bar").screenshot({path:join(output,"category-wheel.png")});
   await page.screenshot({path:join(output,"category-strip.png")});
   await page.setViewportSize({width:1180,height:820});
   await rail.getByRole("button", { name: "首頁", exact: true }).click();
