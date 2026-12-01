@@ -61,6 +61,9 @@ jobs:
         run: |
           $app = Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/*.exe' | Where-Object { $_.Name -eq 'huangguo-client.exe' } | Select-Object -First 1
           if (!$app) { throw "HGhub executable missing" }
+          $setup = Get-ChildItem 'artifacts/*-setup.exe' | Select-Object -First 1
+          $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exit code $($install.ExitCode)" }
           node scripts/test-youtube-windows.mjs $app.FullName
       - name: Collect player preview
         if: always()
