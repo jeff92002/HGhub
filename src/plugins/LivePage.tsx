@@ -25,10 +25,10 @@ export default function LivePage({ plugin, onBack, active }: { plugin: Installed
   useEffect(() => { setPage(null); void load(); return () => { epoch.current++; }; }, [group]);
   return <BrowseFrame title={`${plugin.meta.name} · 直播`} tools={<button onClick={onBack}>返回</button>}><Notice error={error}/>
     {channel && <><h2>{channel.name}</h2><ContentPlayer key={channel.id} plugin={plugin} action="live.prepare" contentId={channel.id} active={active}/>{plugin.methods.includes("live.getProgrammes") && <Programmes key={channel.id} plugin={plugin} channelId={channel.id}/>}</>}
-    <div className="hpp-source-tabs"><button aria-pressed={!group} onClick={() => setGroup("")}>全部频道</button>{groups.map(g => <button key={g.id} aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>{g.label}</button>)}</div>
+    <div className="hpp-source-tabs"><button aria-pressed={!group} onClick={() => setGroup("")}>全部頻道</button>{groups.map(g => <button key={g.id} aria-pressed={group === g.id} onClick={() => setGroup(g.id)}>{g.label}</button>)}</div>
     <div className="hpp-channel-grid">{page?.items.map(c => <ChannelCard key={c.id} logo={c.logo ? logos[logoIndex++] : undefined} channel={c} selected={c.id === channel?.id} select={() => setChannel(c)}/>)}</div>
-    {busy && <p role="status">正在读取频道…</p>}{!busy && page && !page.items.length && <p>暂无频道</p>}{error && <button onClick={() => void load()}>重试频道</button>}
-    {page?.next && <button disabled={busy} onClick={() => void load(page.next || undefined)}>更多频道</button>}
+    {busy && <p role="status">正在讀取頻道…</p>}{!busy && page && !page.items.length && <p>暫無頻道</p>}{error && <button onClick={() => void load()}>重試頻道</button>}
+    {page?.next && <button disabled={busy} onClick={() => void load(page.next || undefined)}>更多頻道</button>}
   </BrowseFrame>;
 }
 function ChannelCard({ logo, channel, selected, select }: { logo?: string; channel: Channel; selected: boolean; select: () => void }) {
@@ -43,5 +43,5 @@ function Programmes({ plugin, channelId }: { plugin: InstalledPlugin; channelId:
   };
   return <section><button aria-expanded={open} onClick={() => {
     setOpen(v => !v); if (!open && !rows && !busy) void load();
-  }}>节目单</button>{open && <><Notice error={error}/>{busy && <p role="status">正在读取节目单…</p>}{error && <button disabled={busy} onClick={() => void load()}>重试节目单</button>}{rows?.map((r, i) => <article className="hpp-programme" key={i}><time>{new Date(r.startAt).toLocaleTimeString()} – {new Date(r.endAt).toLocaleTimeString()}</time><strong>{r.title}</strong><p>{r.description}</p></article>)}{rows && !rows.length && <p>暂无节目单</p>}</>}</section>;
+  }}>節目單</button>{open && <><Notice error={error}/>{busy && <p role="status">正在讀取節目單…</p>}{error && <button disabled={busy} onClick={() => void load()}>重試節目單</button>}{rows?.map((r, i) => <article className="hpp-programme" key={i}><time>{new Date(r.startAt).toLocaleTimeString()} – {new Date(r.endAt).toLocaleTimeString()}</time><strong>{r.title}</strong><p>{r.description}</p></article>)}{rows && !rows.length && <p>暫無節目單</p>}</>}</section>;
 }

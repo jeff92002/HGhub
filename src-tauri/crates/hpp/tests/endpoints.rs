@@ -32,7 +32,7 @@ async fn refreshed_endpoints_replace_removed_selection_and_probe_without_credent
     let manager = Arc::new(PluginManager::with_mode(dir.path().into(), Some(false)).unwrap());
     let source = format!(
         r#"
-      export const meta={{id:"fixture.endpoints",name:"线路测试",version:"0.0.1",protocol:1,allowInsecureHttp:true,defaultHeaders:{{Authorization:"Bearer do-not-forward"}}}};
+      export const meta={{id:"fixture.endpoints",name:"線路測試",version:"0.0.1",protocol:1,allowInsecureHttp:true,defaultHeaders:{{Authorization:"Bearer do-not-forward"}}}};
       export default hg=>({{
         endpoints:{{async list({{refresh}}){{if(refresh)await hg.storage.set("refreshed",true);return await hg.storage.get("refreshed")?[{{id:"second",url:"{second_url}"}}]:[{{id:"first",url:"{first_url}"}},{{id:"second",url:"{second_url}"}}];}}}},
         media:{{getDetail(){{return {{id:"one",title:hg.endpoint.current.url,playlists:[{{id:"p",episodes:[]}}]}};}},resolvePlayback(){{return {{streams:[{{url:hg.endpoint.url("/clip.mp4"),format:"progressive"}}]}};}}}}

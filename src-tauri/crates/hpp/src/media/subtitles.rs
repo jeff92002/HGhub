@@ -2,7 +2,7 @@ use crate::{PluginError, Result};
 use encoding_rs::{Encoding, UTF_8};
 
 pub(super) fn srt_to_vtt(bytes: &[u8], content_type: &str) -> Result<Vec<u8>> {
-    let invalid = || PluginError::new("UPSTREAM_CHANGED", "SRT 字幕编码或时间轴无效");
+    let invalid = || PluginError::new("UPSTREAM_CHANGED", "SRT 字幕編碼或時間軸無效");
     let (encoding, skip) = if let Some(bom) = Encoding::for_bom(bytes) {
         bom
     } else {
@@ -75,7 +75,7 @@ pub(super) fn srt_to_vtt(bytes: &[u8], content_type: &str) -> Result<Vec<u8>> {
         if output.len() > super::MAX_RESOURCE {
             return Err(PluginError::new(
                 "UPSTREAM_CHANGED",
-                "转换后的字幕超过缓冲预算",
+                "轉換後的字幕超過緩衝預算",
             ));
         }
         cues += 1;

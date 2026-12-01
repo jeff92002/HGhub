@@ -7,12 +7,12 @@ import { registerBackHandler } from "../back";
 type Mode = "system" | "custom" | "off";
 type Config = { mode: Mode; url: string };
 type Probe = { ok: boolean; ms: number; status?: number; error?: string };
-const labels: Record<Mode, string> = { system: "跟随系统", custom: "自定义", off: "直连" };
+const labels: Record<Mode, string> = { system: "跟隨系統", custom: "自定義", off: "直連" };
 
 export default function ProxySettings() {
   const [saved, setSaved] = useState<Config | null>(null), [open, setOpen] = useState(false);
   useEffect(() => { let live = true; void pluginCommand<Config>("proxy.get").then(v => { if(live)setSaved(v); }).catch(()=>{}); return()=>{live=false;}; }, []);
-  return <><button className="hg-proxy-setting" onClick={()=>setOpen(true)} aria-haspopup="dialog"><span className="hg-proxy-icon"><ILink size={17}/></span><span><b>代理访问</b><small>{saved ? labels[saved.mode] : "设置应用使用的代理"}</small></span><IChevR size={16}/></button>
+  return <><button className="hg-proxy-setting" onClick={()=>setOpen(true)} aria-haspopup="dialog"><span className="hg-proxy-icon"><ILink size={17}/></span><span><b>代理訪問</b><small>{saved ? labels[saved.mode] : "設定應用使用的代理"}</small></span><IChevR size={16}/></button>
     {open&&<ProxyDialog onClose={()=>setOpen(false)} onSaved={v=>{setSaved(v);setOpen(false);}}/>}</>;
 }
 
@@ -35,16 +35,16 @@ function ProxyDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (v: C
   };
   const disabled = !ready || !!busy;
   return <dialog className="hg-proxy-dialog" ref={ref} aria-labelledby="proxy-title" onCancel={e=>{e.preventDefault();close();}} onClick={e=>{if(e.target===e.currentTarget)close();}}>
-    <header><h2 id="proxy-title"><ILink size={20}/>代理访问</h2><button aria-label="关闭代理设置" disabled={!!busy} onClick={close}><IClose size={20}/></button></header>
-    <p>仅应用于 HGhub 的插件、图片与视频请求。测试当前设置后，保存即可生效。</p>
+    <header><h2 id="proxy-title"><ILink size={20}/>代理訪問</h2><button aria-label="關閉代理設定" disabled={!!busy} onClick={close}><IClose size={20}/></button></header>
+    <p>僅應用於 HGhub 的插件、圖片與影片請求。測試當前設定後，保存即可生效。</p>
     <div className="hg-proxy-modes" aria-label="代理模式">{(["system","custom","off"] as const).map(m=><button key={m} disabled={disabled} aria-pressed={mode===m} onClick={()=>{setMode(m);setProbe(null);setError("");}}>{labels[m]}</button>)}</div>
-    {mode==="custom" ? <><label>代理地址<input aria-label="代理地址" type={visible?"text":"password"} autoComplete="off" spellCheck={false} placeholder="http://127.0.0.1:7890" value={url} disabled={disabled} onChange={e=>{setUrl(e.target.value);setProbe(null);}}/></label><button className="hg-proxy-reveal" onClick={()=>setVisible(v=>!v)}>{visible?"隐藏地址":"显示地址"}</button><p>支持 HTTP、HTTPS、SOCKS。手机上的 127.0.0.1 指手机自身；使用电脑代理请填写电脑局域网地址。</p></> : <p>{mode==="system"?"沿用系统固定代理与环境变量。VPN / TUN 由操作系统接管。":"不使用应用层代理和代理环境变量；系统 VPN / TUN 仍由操作系统接管。"}已保存的自定义地址会保留。</p>}
-    <p>严格安全模式只使用直连或系统 VPN / TUN，不使用应用层代理；自定义代理需先关闭严格安全模式。</p>
-    <label>测试地址<input aria-label="测试地址" list="proxy-test-targets" type="url" placeholder="https://你的片源地址" value={target} disabled={disabled} onChange={e=>{setTarget(e.target.value);setProbe(null);}}/></label>
+    {mode==="custom" ? <><label>代理地址<input aria-label="代理地址" type={visible?"text":"password"} autoComplete="off" spellCheck={false} placeholder="http://127.0.0.1:7890" value={url} disabled={disabled} onChange={e=>{setUrl(e.target.value);setProbe(null);}}/></label><button className="hg-proxy-reveal" onClick={()=>setVisible(v=>!v)}>{visible?"隱藏地址":"顯示地址"}</button><p>支持 HTTP、HTTPS、SOCKS。手機上的 127.0.0.1 指手機自身；使用電腦代理請填寫電腦局域網地址。</p></> : <p>{mode==="system"?"沿用系統固定代理與環境變量。VPN / TUN 由操作系統接管。":"不使用應用層代理和代理環境變量；系統 VPN / TUN 仍由操作系統接管。"}已保存的自定義地址會保留。</p>}
+    <p>嚴格安全模式只使用直連或系統 VPN / TUN，不使用應用層代理；自定義代理需先關閉嚴格安全模式。</p>
+    <label>測試地址<input aria-label="測試地址" list="proxy-test-targets" type="url" placeholder="https://你的片源地址" value={target} disabled={disabled} onChange={e=>{setTarget(e.target.value);setProbe(null);}}/></label>
     <datalist id="proxy-test-targets">{targets.map(p=><option key={p.meta.id} value={p.endpoint!.url}>{p.meta.name}</option>)}</datalist>
-    <p>测试仅检查所填地址的 HTTP 连通性，不修改已保存的代理。</p>
-    {error&&<p role="alert" className="hg-proxy-error">{error}{!ready&&<button onClick={()=>void load()}>重新读取</button>}</p>}
-    <p role="status">{busy==="test"?"正在测试连接…":probe?`${probe.ok?"连接正常":probe.error||"连接失败"} · ${probe.ms} ms`:"保存后，新请求立即使用所选模式。"}</p>
-    <footer><button disabled={disabled||!target.trim()} onClick={()=>void run("test")}>测试连接</button><button className="hg-watch-action" disabled={disabled} onClick={()=>void run("save")}>{busy==="save"?"保存中…":"保存代理"}</button></footer>
+    <p>測試僅檢查所填地址的 HTTP 連通性，不修改已保存的代理。</p>
+    {error&&<p role="alert" className="hg-proxy-error">{error}{!ready&&<button onClick={()=>void load()}>重新讀取</button>}</p>}
+    <p role="status">{busy==="test"?"正在測試連接…":probe?`${probe.ok?"連接正常":probe.error||"連接失敗"} · ${probe.ms} ms`:"保存後，新請求立即使用所選模式。"}</p>
+    <footer><button disabled={disabled||!target.trim()} onClick={()=>void run("test")}>測試連接</button><button className="hg-watch-action" disabled={disabled} onClick={()=>void run("save")}>{busy==="save"?"保存中…":"保存代理"}</button></footer>
   </dialog>;
 }

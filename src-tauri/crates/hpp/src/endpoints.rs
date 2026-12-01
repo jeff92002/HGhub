@@ -24,7 +24,7 @@ impl PluginManager {
                         .find(|e| e["id"] == p.entry.endpoint["id"])
                         .or_else(|| a.first())
                 })
-                .ok_or_else(|| PluginError::internal("线路列表为空，保留原线路"))?
+                .ok_or_else(|| PluginError::internal("線路列表為空，保留原線路"))?
                 .clone()
         };
         let _mutation = self.mutation.lock().await;
@@ -64,7 +64,7 @@ impl PluginManager {
                 match result {
                     Ok(Ok(response)) => { item["status"] = json!(response.status().as_u16()); item["ok"] = json!(response.status().is_success()); },
                     Ok(Err(e)) => { item["ok"] = json!(false); item["error"] = json!(e.message); },
-                    Err(_) => { item["ok"] = json!(false); item["error"] = json!("探测超时"); },
+                    Err(_) => { item["ok"] = json!(false); item["error"] = json!("探測超時"); },
                 }
                 (index,item)
             }

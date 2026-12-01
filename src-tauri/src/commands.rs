@@ -16,7 +16,7 @@ pub async fn set_orientation(landscape: bool, plugin: tauri::State<'_, Orientati
 #[tauri::command]
 pub fn set_orientation(landscape: bool) -> Result<(), String> {
     let _ = landscape;
-    Err("当前平台不支持原生屏幕方向切换".into())
+    Err("當前平台不支持原生螢幕方向切換".into())
 }
 
 #[tauri::command]

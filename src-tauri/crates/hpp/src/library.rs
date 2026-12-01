@@ -30,13 +30,13 @@ fn key(parts: &[&str]) -> String {
 fn ident<'a>(v: &'a Value, k: &str) -> Result<&'a str> {
     v[k].as_str()
         .filter(|s| !s.is_empty() && s.len() <= 256)
-        .ok_or_else(|| PluginError::invalid(format!("{k} 标识无效")))
+        .ok_or_else(|| PluginError::invalid(format!("{k} 標識無效")))
 }
 fn flag(v: &Value, k: &str) -> Result<Option<bool>> {
     v.get(k)
         .map(|v| {
             v.as_bool()
-                .ok_or_else(|| PluginError::invalid(format!("{k} 必须为布尔值")))
+                .ok_or_else(|| PluginError::invalid(format!("{k} 必須為布爾值")))
         })
         .transpose()
 }
@@ -58,7 +58,7 @@ impl Library {
     pub fn open(path: PathBuf) -> Result<Self> {
         let data = if path.exists() {
             serde_json::from_slice(&std::fs::read(&path)?)
-                .map_err(|_| PluginError::internal("本地片库损坏，原文件已保留"))?
+                .map_err(|_| PluginError::internal("本地片庫損壞，原檔案已保留"))?
         } else {
             Data::default()
         };
@@ -71,7 +71,7 @@ impl Library {
         let mut lock = self
             .data
             .lock()
-            .map_err(|_| PluginError::internal("片库锁不可用"))?;
+            .map_err(|_| PluginError::internal("片庫鎖不可用"))?;
         let mut data = lock.clone();
         let out = match action {
             "list" => json!(data.entries.values().collect::<Vec<_>>()),
@@ -96,7 +96,7 @@ impl Library {
                 let pair = ["from", "to"].map(|side| -> Result<(String, &str, Value)> {
                     let plugin = ident(&p[side], "pluginId")?;
                     let item = model::media_item(p[side]["item"].clone(), true)
-                        .map_err(|_| PluginError::invalid(format!("{side} 片库条目无效")))?;
+                        .map_err(|_| PluginError::invalid(format!("{side} 片庫條目無效")))?;
                     let k = key(&[plugin, ident(&item, "id")?]);
                     Ok((k, plugin, item))
                 });
@@ -104,7 +104,7 @@ impl Library {
                 let from = from?;
                 let to = to?;
                 if from.0 == to.0 {
-                    return Err(PluginError::invalid("不能关联同一个来源条目"));
+                    return Err(PluginError::invalid("不能關聯同一個來源條目"));
                 }
                 let mut group = BTreeSet::from([from.0.clone(), to.0.clone()]);
                 for k in [&from.0, &to.0] {
@@ -126,7 +126,7 @@ impl Library {
             "put" => {
                 let plugin = ident(p, "pluginId")?;
                 let item = model::media_item(p["item"].clone(), true)
-                    .map_err(|_| PluginError::invalid("片库条目无效"))?;
+                    .map_err(|_| PluginError::invalid("片庫條目無效"))?;
                 let id = ident(&item, "id")?;
                 let k = key(&[plugin, id]);
                 let mut entry=data.entries.get(&k).cloned().unwrap_or_else(||json!({"pluginId":plugin,"mediaId":id,"favorite":false,"tracking":false,"updatedAt":now()}));
@@ -140,7 +140,7 @@ impl Library {
                 if let Some(v) = p.get("latestLabel") {
                     entry["latestLabel"] = json!(v
                         .as_str()
-                        .ok_or_else(|| PluginError::invalid("latestLabel 必须为文本"))?
+                        .ok_or_else(|| PluginError::invalid("latestLabel 必須為文本"))?
                         .chars()
                         .take(200)
                         .collect::<String>());
@@ -161,7 +161,7 @@ impl Library {
                     if (field == "positionSec" || p.get(field).is_some())
                         && !p[field].as_f64().is_some_and(|n| n.is_finite() && n >= 0.0)
                     {
-                        return Err(PluginError::invalid(format!("{field} 必须为非负秒数")));
+                        return Err(PluginError::invalid(format!("{field} 必須為非負秒數")));
                     }
                 }
                 let k = key(&[plugin, media]);
@@ -176,7 +176,7 @@ impl Library {
                     e["lastProgress"] = progress.clone();
                     e["updatedAt"] = json!(now());
                 } else {
-                    return Err(PluginError::invalid("请先保存片库条目"));
+                    return Err(PluginError::invalid("請先保存片庫條目"));
                 }
                 data.progress.insert(progress_key(p)?, progress.clone());
                 progress
@@ -195,9 +195,9 @@ impl Library {
             }
             "history.remove" => {
                 let items = p["items"].as_array()
-                    .ok_or_else(|| PluginError::invalid("items 必须为作品数组"))?;
+                    .ok_or_else(|| PluginError::invalid("items 必須為作品數組"))?;
                 if items.is_empty() || items.len() > 500 {
-                    return Err(PluginError::invalid("一次选择 1–500 部作品"));
+                    return Err(PluginError::invalid("一次選擇 1–500 部作品"));
                 }
                 let selected = items.iter().map(|item| {
                     Ok(key(&[ident(item, "pluginId")?, ident(item, "mediaId")?]))
@@ -212,7 +212,7 @@ impl Library {
                 }
                 Value::Null
             }
-            _ => return Err(PluginError::new("UNSUPPORTED", "未知片库操作")),
+            _ => return Err(PluginError::new("UNSUPPORTED", "未知片庫操作")),
         };
         if !matches!(action, "list" | "get" | "progress.get" | "sources.get") {
             atomic_write(&self.path, &serde_json::to_vec(&data).unwrap())?;

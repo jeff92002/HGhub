@@ -71,7 +71,7 @@ impl WebLoginProvider for WindowsLogin {
     }
 }
 fn native_error(e: impl std::fmt::Display) -> PluginError {
-    PluginError::internal(format!("网页登录窗口出错：{e}"))
+    PluginError::internal(format!("網頁登入窗口出錯：{e}"))
 }
 
 // Keep Chromium's raw domain. The public cookie::Cookie::domain() strips a domain cookie's leading dot.
@@ -265,7 +265,7 @@ impl LoginBar {
             let close = CreateWindowExW(
                 Default::default(),
                 w!("BUTTON"),
-                w!("关闭"),
+                w!("關閉"),
                 base | WS_TABSTOP,
                 0,
                 0,
@@ -323,7 +323,7 @@ impl LoginBar {
 }
 
 fn show(request: Arc<LoginRequest>, cancel: CancellationToken) -> Result<LoginCompletion> {
-    let window = LoginWindow::new(request.title.as_deref().unwrap_or("网页登录"))?;
+    let window = LoginWindow::new(request.title.as_deref().unwrap_or("網頁登入"))?;
     let handle = window.handle();
     let dir = tempfile::Builder::new()
         .prefix("hghub-login-")
@@ -470,7 +470,7 @@ fn show(request: Arc<LoginRequest>, cancel: CancellationToken) -> Result<LoginCo
                     Err(_) => (),
                 }
             }
-            eprintln!("网页登录临时目录仍被系统占用：{}", path.display());
+            eprintln!("網頁登入臨時目錄仍被系統佔用：{}", path.display());
         });
     }
     result

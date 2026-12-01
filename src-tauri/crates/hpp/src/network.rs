@@ -97,7 +97,7 @@ impl Network {
                 WithWebLogins(CookieJars),
             }
             match serde_json::from_slice(&std::fs::read(&jar_path)?)
-                .map_err(|_| PluginError::internal("Cookie 存储损坏"))?
+                .map_err(|_| PluginError::internal("Cookie 存儲損壞"))?
             {
                 DiskJar::Ordinary(ordinary) => CookieJars {
                     ordinary,
@@ -146,36 +146,36 @@ impl Network {
     fn save_jar(&self, jars: &CookieJars) -> Result<()> {
         let count = jars.len();
         if count > 3000 {
-            return Err(PluginError::invalid("Cookie 数量超限"));
+            return Err(PluginError::invalid("Cookie 數量超限"));
         }
         let encoded = if jars.web_logins.is_empty() {
             serde_json::to_vec(&jars.ordinary)
         } else {
             serde_json::to_vec(jars)
         }
-        .map_err(|_| PluginError::internal("无法保存 Cookie"))?;
+        .map_err(|_| PluginError::internal("無法保存 Cookie"))?;
         atomic_write(&self.jar_path, &encoded)
     }
     fn parse_cookie(u: &Url, v: Value) -> Result<SavedCookie> {
         let host = u
             .host_str()
-            .ok_or_else(|| PluginError::invalid("Cookie URL 缺少主机"))?;
+            .ok_or_else(|| PluginError::invalid("Cookie URL 缺少主機"))?;
         let domain = v["domain"]
             .as_str()
             .unwrap_or(host)
             .trim_start_matches('.')
             .to_ascii_lowercase();
         if domain != host && !host.ends_with(&format!(".{domain}")) {
-            return Err(PluginError::invalid("Cookie domain 与 URL 不匹配"));
+            return Err(PluginError::invalid("Cookie domain 與 URL 不匹配"));
         }
         let host_only = v["hostOnly"].as_bool().unwrap_or(v.get("domain").is_none());
         if host_only && domain != host {
-            return Err(PluginError::invalid("hostOnly Cookie 必须绑定当前主机"));
+            return Err(PluginError::invalid("hostOnly Cookie 必須綁定當前主機"));
         }
         let c = SavedCookie {
             name: v["name"]
                 .as_str()
-                .ok_or_else(|| PluginError::invalid("Cookie 缺少名称"))?
+                .ok_or_else(|| PluginError::invalid("Cookie 缺少名稱"))?
                 .into(),
             value: v["value"]
                 .as_str()
@@ -193,7 +193,7 @@ impl Network {
             || c.name.chars().any(|c| c.is_control() || ";= ".contains(c))
             || c.value.chars().any(|c| c.is_control() || c == ';')
         {
-            return Err(PluginError::invalid("Cookie 名称或值无效"));
+            return Err(PluginError::invalid("Cookie 名稱或值無效"));
         }
         Ok(c)
     }
@@ -213,10 +213,10 @@ impl Network {
         let initial = self.target(initial)?;
         let final_url = self.target(final_url)?;
         if initial.scheme() != "https" || initial.origin() != final_url.origin() {
-            return Err(PluginError::invalid("网页登录必须在起始 HTTPS origin 完成"));
+            return Err(PluginError::invalid("網頁登入必須在起始 HTTPS origin 完成"));
         }
         if values.len() > 3000 {
-            return Err(PluginError::invalid("网页登录 Cookie 数量无效"));
+            return Err(PluginError::invalid("網頁登入 Cookie 數量無效"));
         }
         let mut cookies = Vec::new();
         for value in values {
@@ -228,11 +228,11 @@ impl Network {
                 || !value["path"].as_str().is_some_and(|p| p.starts_with('/'))
                 || !(value["expiresAt"].is_null() || value["expiresAt"].is_u64())
             {
-                return Err(PluginError::invalid("缺少有效的网页登录 Cookie 属性"));
+                return Err(PluginError::invalid("缺少有效的網頁登入 Cookie 屬性"));
             }
             let c = Self::parse_cookie(&final_url, value)?;
             if !Self::matches(&c, &final_url) {
-                return Err(PluginError::invalid("Cookie 与登录完成地址不匹配"));
+                return Err(PluginError::invalid("Cookie 與登入完成地址不匹配"));
             }
             Self::upsert(&mut cookies, c);
         }
@@ -240,7 +240,7 @@ impl Network {
         let mut next = guard.clone();
         let origin = initial.origin().ascii_serialization();
         if !next.web_logins.contains_key(&origin) && next.web_logins.len() >= 3000 {
-            return Err(PluginError::invalid("网页登录站点数量超限"));
+            return Err(PluginError::invalid("網頁登入站點數量超限"));
         }
         next.web_logins.insert(
             origin,
@@ -429,7 +429,7 @@ impl Network {
         let client = crate::proxy::configure(builder, &crate::proxy::snapshot(), strict)
             .map_err(|e| PluginError::new("NETWORK", e))?
             .build()
-            .map_err(|_| PluginError::new("NETWORK", "无法创建 HTTP 客户端"))?;
+            .map_err(|_| PluginError::new("NETWORK", "無法創建 HTTP 客户端"))?;
         if pools.len() >= 32 {
             if let Some(oldest) = pools
                 .iter()
@@ -622,7 +622,7 @@ impl Network {
             let mut u = self.target(
                 v["url"]
                     .as_str()
-                    .ok_or_else(|| PluginError::invalid("缺少请求 URL"))?,
+                    .ok_or_else(|| PluginError::invalid("缺少請求 URL"))?,
             )?;
             if let Some(q) = v["query"].as_object() {
                 for (k, v) in q {
@@ -635,18 +635,18 @@ impl Network {
                 }
             }
             let method = Method::from_bytes(v["method"].as_str().unwrap_or("GET").as_bytes())
-                .map_err(|_| PluginError::invalid("请求 method 无效"))?;
+                .map_err(|_| PluginError::invalid("請求 method 無效"))?;
             if !matches!(
                 method.as_str(),
                 "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE"
             ) {
-                return Err(PluginError::invalid("不支持该请求 method"));
+                return Err(PluginError::invalid("不支持該請求 method"));
             }
             let mut headers = headers(&v["headers"])?;
             let mut body = None;
             if let Some(b) = p.field("body") {
                 if method == Method::GET || method == Method::HEAD {
-                    return Err(PluginError::invalid("GET/HEAD 不允许 body"));
+                    return Err(PluginError::invalid("GET/HEAD 不允許 body"));
                 }
                 let j = b.json();
                 body = Some(if let Some(j) = j.get("json") {
@@ -667,7 +667,7 @@ impl Network {
                         ser.append_pair(
                             k,
                             v.as_str()
-                                .ok_or_else(|| PluginError::invalid("form 值必须为字符串"))?,
+                                .ok_or_else(|| PluginError::invalid("form 值必須為字符串"))?,
                         );
                     }
                     ser.finish().into_bytes()
@@ -675,7 +675,7 @@ impl Network {
                     b.bytes()?
                 });
                 if body.as_ref().unwrap().len() > 1024 * 1024 {
-                    return Err(PluginError::invalid("请求 body 超过 1 MiB"));
+                    return Err(PluginError::invalid("請求 body 超過 1 MiB"));
                 }
             }
             let follow = body.is_none() && v["redirect"] != "manual";
@@ -726,11 +726,11 @@ impl Network {
                 Transfer::Bytes(resp.bytes.clone())
             } else {
                 let enc = encoding_rs::Encoding::for_label(charset.as_bytes())
-                    .ok_or_else(|| PluginError::invalid("不支持该字符集"))?;
+                    .ok_or_else(|| PluginError::invalid("不支持該字符集"))?;
                 let (text, _, _) = enc.decode(&resp.bytes);
                 if v["responseType"] == "json" {
                     Transfer::from_json(serde_json::from_str(&text).map_err(|_| {
-                        let mut error = PluginError::new("UPSTREAM_CHANGED", "响应不是合法 JSON");
+                        let mut error = PluginError::new("UPSTREAM_CHANGED", "響應不是合法 JSON");
                         error.details = Some(json!({"status":meta["status"]}));
                         error
                     })?)
@@ -787,14 +787,14 @@ pub(crate) fn redirect_headers(v: &Value) -> Result<HeaderNames> {
     }
     let values = v
         .as_array()
-        .ok_or_else(|| PluginError::invalid("redirectHeaders 必须为数组"))?;
+        .ok_or_else(|| PluginError::invalid("redirectHeaders 必須為數組"))?;
     let mut names = HeaderNames::new();
     for value in values {
         let raw = value
             .as_str()
-            .ok_or_else(|| PluginError::invalid("redirectHeaders 项必须为字符串"))?;
+            .ok_or_else(|| PluginError::invalid("redirectHeaders 項必須為字符串"))?;
         let name = HeaderName::from_bytes(raw.as_bytes())
-            .map_err(|_| PluginError::invalid("redirectHeaders 请求头名称无效"))?;
+            .map_err(|_| PluginError::invalid("redirectHeaders 請求頭名稱無效"))?;
         if !credential_header(&name) {
             names.insert(name);
         }
@@ -815,12 +815,12 @@ pub fn headers(v: &Value) -> Result<HeaderMap> {
     let mut out = HeaderMap::new();
     let mut size = 0;
     if !v.is_null() && !v.is_object() {
-        return Err(PluginError::invalid("headers 必须为对象"));
+        return Err(PluginError::invalid("headers 必須為對象"));
     }
     if let Some(m) = v.as_object() {
         for (k, v) in m {
             let k = HeaderName::from_bytes(k.as_bytes())
-                .map_err(|_| PluginError::invalid("请求头名称无效"))?;
+                .map_err(|_| PluginError::invalid("請求頭名稱無效"))?;
             if matches!(
                 k.as_str(),
                 "host" | "content-length" | "connection" | "transfer-encoding" | "accept-encoding"
@@ -829,14 +829,14 @@ pub fn headers(v: &Value) -> Result<HeaderMap> {
             }
             let s = v
                 .as_str()
-                .ok_or_else(|| PluginError::invalid("请求头值必须为字符串"))?;
+                .ok_or_else(|| PluginError::invalid("請求頭值必須為字符串"))?;
             size += k.as_str().len() + s.len();
             if size > 16384 {
-                return Err(PluginError::invalid("请求头超过 16 KiB"));
+                return Err(PluginError::invalid("請求頭超過 16 KiB"));
             }
             out.insert(
                 k,
-                HeaderValue::from_str(s).map_err(|_| PluginError::invalid("请求头值无效"))?,
+                HeaderValue::from_str(s).map_err(|_| PluginError::invalid("請求頭值無效"))?,
             );
         }
     }

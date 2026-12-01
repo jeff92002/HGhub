@@ -39,6 +39,12 @@ HGhub 将浏览、搜索、播放和个人片库放在同一个应用中。通�
 
 HGhub 维护播放器与插件接口，第三方内容的可用性由相应来源决定。
 
+## Windows 版更新
+
+首次安裝此分支的 Windows x64 安裝檔後，在「設定 → 關於 → 檢查更新」選擇「下載並安裝」。下載完成後，HGhub 會核對 GitHub 提供的 SHA-256，安裝完成後會重新開啟 HGhub。
+
+維護者可在分支更新版本號並推送以觸發 Windows security build。如預設分支已加入此工作流程，亦可在 Actions 頁選擇「Run workflow」，選取此分支並輸入新版本號（例如 `0.0.8`）。完成後解壓 Windows x64 成品，在 `jeff92002/HGhub` 建立標籤為 `v0.0.8` 的正式 Release，直接附上 `HGhub_0.0.8_x64-setup.exe` 並設為最新版本。App 只會提供比已安裝版本更新的正式版。
+
 ## 文档
 
 **[打开在线文档站 →](https://minireel.github.io/HGhub/)**

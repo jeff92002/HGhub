@@ -40,10 +40,10 @@ impl PluginError {
         Self::new("INTERNAL", message)
     }
     pub fn cancelled() -> Self {
-        Self::new("CANCELLED", "调用已取消")
+        Self::new("CANCELLED", "調用已取消")
     }
     pub fn timeout() -> Self {
-        Self::new("TIMEOUT", "插件调用超时")
+        Self::new("TIMEOUT", "插件調用超時")
     }
 }
 impl std::fmt::Display for PluginError {
@@ -54,6 +54,6 @@ impl std::fmt::Display for PluginError {
 impl std::error::Error for PluginError {}
 impl From<std::io::Error> for PluginError {
     fn from(e: std::io::Error) -> Self {
-        Self::internal(format!("无法读写插件数据：{e}"))
+        Self::internal(format!("無法讀寫插件資料：{e}"))
     }
 }

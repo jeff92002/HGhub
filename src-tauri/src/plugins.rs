@@ -19,7 +19,7 @@ impl hghub_hpp::manager::DocumentReader for PickedDocuments {
         use std::io::Read;
         let file: tauri_plugin_fs::FilePath = location
             .parse()
-            .map_err(|_| hghub_hpp::PluginError::invalid("文件选择器返回了无效地址"))?;
+            .map_err(|_| hghub_hpp::PluginError::invalid("檔案選擇器返回了無效地址"))?;
         let mut bytes = Vec::new();
         let mut options = tauri_plugin_fs::OpenOptions::new();
         options.read(true);
@@ -48,7 +48,7 @@ pub async fn pick_plugin_directory(app: tauri::AppHandle) -> Result<Value> {
         let _ = app;
         Err(hghub_hpp::PluginError::new(
             "UNSUPPORTED",
-            "此平台请直接选择本地列表文件",
+            "此平台請直接選擇本地列表檔案",
         ))
     }
 }
@@ -66,7 +66,7 @@ pub async fn pick_plugin_files(app: tauri::AppHandle) -> Result<Vec<String>> {
             .collect()
     })
     .await
-    .map_err(|_| hghub_hpp::PluginError::internal("无法打开文件选择器"))?
+    .map_err(|_| hghub_hpp::PluginError::internal("無法打開檔案選擇器"))?
 }
 
 pub struct PluginHost {

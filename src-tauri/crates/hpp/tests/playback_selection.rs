@@ -79,7 +79,7 @@ async fn source_and_resolver_choices_route_to_their_own_stage_without_exposing_r
     let dir = tempfile::tempdir().unwrap();
     let manager = Arc::new(PluginManager::with_mode(dir.path().into(), Some(false)).unwrap());
     let source = r#"
-      export const meta={id:'fixture.choices',name:'虚构选择源',version:'1.0.0',protocol:1};
+      export const meta={id:'fixture.choices',name:'虛構選擇源',version:'1.0.0',protocol:1};
       export default hg=>({media:{getDetail({id}){return {id,title:id,playlists:[{id:'main',episodes:[]}]};},
         async resolvePlayback(p){
           await hg.storage.set('last',p);
@@ -87,14 +87,14 @@ async fn source_and_resolver_choices_route_to_their_own_stage_without_exposing_r
           const serverId=p.serverId||'source-a';
           return {servers:[{id:'source-a',label:'源 A',secret:'discard'},{id:'source-b',label:'源 B'}],
             streams:[{url:'https://media.example/direct.mp4',format:'progressive',serverId,label:'直接播放',headers:{Authorization:'secret'}},
-              {url:'https://page.example/watch',kind:'page',serverId,label:'播放页',resolverId:'fixture.choice.resolver'}],
+              {url:'https://page.example/watch',kind:'page',serverId,label:'播放頁',resolverId:'fixture.choice.resolver'}],
             subtitles:[{url:'https://media.example/source.srt',format:'srt',default:true,label:'Source'},
               {url:'https://media.example/ignored.ass',format:'ass',default:true}],
             durationSec:100,expiresAt:9000000000000};
       }}});
     "#;
     let resolver = r#"
-      export const meta={id:'fixture.choice.resolver',name:'虚构选择解析器',version:'1.0.0',protocol:1,kind:'resolver',matches:['page.example']};
+      export const meta={id:'fixture.choice.resolver',name:'虛構選擇解析器',version:'1.0.0',protocol:1,kind:'resolver',matches:['page.example']};
       export default hg=>({resolver:{async resolve(p){
         await hg.storage.set('last',p);
         if(p.serverId&&p.serverId!=='resolver-b')throw new Error('source server leaked to resolver');
@@ -242,7 +242,7 @@ fn playback_option_validation_discards_bad_rows_and_strips_unknown_fields() {
     let result=model::validate_result("media.resolvePlayback",json!({
         "streams":[{"url":"https://media.example/a","format":"progressive","label":{"bad":true}},
           {"url":"https://media.example/b","format":"progressive","height":1080,"codec":"h264","label":"高清"}],
-        "servers":[{"id":"a","label":"主线","secret":"discard"},{"id":"a","label":"重复"},{"id":2}],
+        "servers":[{"id":"a","label":"主線","secret":"discard"},{"id":"a","label":"重複"},{"id":2}],
         "subtitles":[{"url":"https://media.example/missing"},
           {"url":"https://media.example/null","format":null},
           {"url":"https://media.example/numeric","format":1},
@@ -256,7 +256,7 @@ fn playback_option_validation_discards_bad_rows_and_strips_unknown_fields() {
           {"url":"https://media.example/valid.ass","format":"ass","default":true}],
     }),false).unwrap();
     assert_eq!(result["streams"].as_array().unwrap().len(), 1);
-    assert_eq!(result["servers"], json!([{"id":"a","label":"主线"}]));
+    assert_eq!(result["servers"], json!([{"id":"a","label":"主線"}]));
     assert_eq!(result["subtitles"], json!([
         {"url":"https://media.example/valid.vtt","format":"vtt","language":"en"},
         {"url":"https://media.example/valid.srt","format":"srt","label":"English"},

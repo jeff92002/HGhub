@@ -115,7 +115,7 @@ async fn granted_directory_resolves_opaque_ids_and_only_reads_selected_plugins()
                 "sources/one.js" => Ok("content://provider/tree/root/document/opaque-one".into()),
                 "wrong.js" => Ok("content://provider/tree/root/document/opaque-wrong".into()),
                 "unused.js" => Ok("content://provider/tree/root/document/opaque-unused".into()),
-                "../outside.js" => Err(hghub_hpp::PluginError::invalid("列表条目越出了获授权目录")),
+                "../outside.js" => Err(hghub_hpp::PluginError::invalid("列表條目越出了獲授權目錄")),
                 _ => panic!("unexpected reference {reference}"),
             }
         }
@@ -261,11 +261,11 @@ async fn local_manifest_selection_identity_failures_install_only_and_recovery() 
     .unwrap();
     std::fs::write(
         files.path().join("manifest.json"),
-        json!({"name":"虚构插件集","plugins":[
-            {"id":"fixture.source","name":"正确条目","description":"列表展示简介","version":"1.0.0","url":"one.js"},
+        json!({"name":"虛構插件集","plugins":[
+            {"id":"fixture.source","name":"正確條目","description":"列表展示簡介","version":"1.0.0","url":"one.js"},
             {"id":"fixture.source","name":"身份不一致","version":"1.0.0","url":"wrong.js"},
-            {"id":"fixture.missing","name":"不勾选条目","version":"1.0.0","url":"missing.js"},
-            {"id":"bad/id","name":"坏条目","version":"01.0.0","url":"bad.js"}
+            {"id":"fixture.missing","name":"不勾選條目","version":"1.0.0","url":"missing.js"},
+            {"id":"bad/id","name":"壞條目","version":"01.0.0","url":"bad.js"}
         ]})
         .to_string(),
     )
@@ -280,7 +280,7 @@ async fn local_manifest_selection_identity_failures_install_only_and_recovery() 
         .await
         .unwrap();
     assert_eq!(preview.items.len(), 4);
-    assert_eq!(preview.items[0].description, "列表展示简介");
+    assert_eq!(preview.items[0].description, "列表展示簡介");
     assert!(preview.items[3].error.is_some());
     assert!(manager.list().await.is_empty());
     let selected = preview.items[..2].iter().map(|i| i.key.clone()).collect();
@@ -300,7 +300,7 @@ async fn local_manifest_selection_identity_failures_install_only_and_recovery() 
             .unwrap()
             .manifest_name
             .as_deref(),
-        Some("虚构插件集")
+        Some("虛構插件集")
     );
     assert!(report.items[1]
         .error
@@ -318,11 +318,11 @@ async fn local_manifest_selection_identity_failures_install_only_and_recovery() 
             .unwrap()
             .manifest_name
             .as_deref(),
-        Some("虚构插件集")
+        Some("虛構插件集")
     );
     let initial = manager.set_enabled("fixture.source", true).await.unwrap();
     manager
-        .settings_set("fixture.source", "label".into(), json!("保留用户设置"))
+        .settings_set("fixture.source", "label".into(), json!("保留用戶設定"))
         .await
         .unwrap();
     manager
@@ -336,7 +336,7 @@ async fn local_manifest_selection_identity_failures_install_only_and_recovery() 
         .unwrap();
     // Multiple broken overwrites must keep the last known usable version, even across a restart.
     for v in ["1.1.0", "1.2.0"] {
-        let bad = format!("export const meta={{id:'fixture.source',name:'失败更新',version:'{v}',protocol:1}};export default ()=>{{throw new Error('broken factory')}};");
+        let bad = format!("export const meta={{id:'fixture.source',name:'失敗更新',version:'{v}',protocol:1}};export default ()=>{{throw new Error('broken factory')}};");
         assert_eq!(
             manager
                 .import_code(bad, Some("failed.js".into()), false)
@@ -352,13 +352,13 @@ async fn local_manifest_selection_identity_failures_install_only_and_recovery() 
     let restored = manager.restore_previous("fixture.source").await.unwrap();
     assert_eq!(
         restored.origin.as_ref().unwrap().manifest_name.as_deref(),
-        Some("虚构插件集")
+        Some("虛構插件集")
     );
     assert_eq!(restored.meta.version, initial.meta.version);
     assert_eq!(restored.status, "ready");
     assert_eq!(
         manager.settings_get("fixture.source").await.unwrap()["label"],
-        "保留用户设置"
+        "保留用戶設定"
     );
     let detail = manager
         .call(
@@ -369,7 +369,7 @@ async fn local_manifest_selection_identity_failures_install_only_and_recovery() 
         )
         .await
         .unwrap();
-    assert_eq!(detail["title"], "保留用户设置");
+    assert_eq!(detail["title"], "保留用戶設定");
     let p = manager
         .preview_import(
             vec![files.path().join("one.js").to_string_lossy().into_owned()],
@@ -426,7 +426,7 @@ async fn local_update_url_numeric_updates_stale_check_and_provenance() {
     assert_eq!(manager.list().await[0].revision, initial.revision);
     assert_eq!(manager.list().await[0].meta.version, "1.9.0");
     manager
-        .settings_set("fixture.source", "label".into(), json!("修订已变化"))
+        .settings_set("fixture.source", "label".into(), json!("修訂已變化"))
         .await
         .unwrap();
     let stale = manager
@@ -444,7 +444,7 @@ async fn local_update_url_numeric_updates_stale_check_and_provenance() {
         .as_ref()
         .unwrap()
         .message
-        .contains("重新检查"));
+        .contains("重新檢查"));
     let check = manager
         .check_updates(vec!["fixture.source".into()], "fresh-check")
         .await

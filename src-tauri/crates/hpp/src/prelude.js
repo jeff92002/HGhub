@@ -9,8 +9,8 @@
   const codes = new Set(["AUTH_REQUIRED","AUTH_INVALID","AUTH_EXPIRED","NOT_FOUND","CONTENT_LOCKED","RATE_LIMITED","UPSTREAM_ERROR","UPSTREAM_CHANGED","INTERACTION_REQUIRED","NETWORK","TIMEOUT","CANCELLED","INVALID_ARGUMENT","UNSUPPORTED","INTERNAL","STORAGE_FULL"]);
   const retryableCodes = new Set(["AUTH_REQUIRED","AUTH_EXPIRED","RATE_LIMITED","UPSTREAM_ERROR","INTERACTION_REQUIRED","NETWORK","TIMEOUT","STORAGE_FULL","INTERNAL"]);
   class PluginError extends Error {
-    constructor(code, message = "插件出错", options = {}) {
-      super(codes.has(code) ? message : "插件出错"); this.name = "PluginError"; this.code = codes.has(code) ? code : "INTERNAL";
+    constructor(code, message = "插件出錯", options = {}) {
+      super(codes.has(code) ? message : "插件出錯"); this.name = "PluginError"; this.code = codes.has(code) ? code : "INTERNAL";
       Object.assign(this, { retryable: options.retryable ?? retryableCodes.has(this.code), retryAfterSec: options.retryAfterSec, details: options.details });
     }
   }
@@ -19,20 +19,20 @@
   function pack(value) {
     const seen = new Set();
     function walk(v, depth) {
-      if (depth > 32) throw new PluginError("INVALID_ARGUMENT", "数据嵌套超过 32 层");
+      if (depth > 32) throw new PluginError("INVALID_ARGUMENT", "資料嵌套超過 32 層");
       if (v === null || v === undefined) return { t: "null" };
       if (typeof v === "boolean") return { t: "bool", v };
       if (typeof v === "string") return { t: "string", v };
       if (typeof v === "number" && Number.isFinite(v)) return { t: "number", v };
       if (v instanceof Uint8Array) return { t: "bytes", v: Array.from(v) };
-      if (typeof v !== "object" || seen.has(v)) throw new PluginError("INVALID_ARGUMENT", "数据不可传递");
+      if (typeof v !== "object" || seen.has(v)) throw new PluginError("INVALID_ARGUMENT", "資料不可傳遞");
       seen.add(v);
       let result;
       if (Array.isArray(v)) {
-        if (Array.from(v).some(x => x === undefined)) throw new PluginError("INVALID_ARGUMENT", "数组不能含 undefined 或空位");
+        if (Array.from(v).some(x => x === undefined)) throw new PluginError("INVALID_ARGUMENT", "數組不能含 undefined 或空位");
         result = { t: "array", v: v.map(x => walk(x, depth + 1)) };
       } else {
-        if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) throw new PluginError("INVALID_ARGUMENT", "只允许普通对象");
+        if (Object.getPrototypeOf(v) !== Object.prototype && Object.getPrototypeOf(v) !== null) throw new PluginError("INVALID_ARGUMENT", "只允許普通對象");
         result = { t: "object", v: Object.fromEntries(Object.entries(v).filter(([,v]) => v !== undefined).map(([k,v]) => [k,walk(v,depth+1)])) };
       }
       seen.delete(v); return result;
@@ -46,29 +46,29 @@
       case "bytes": return new Uint8Array(v.v);
       case "array": return v.v.map(unpack);
       case "object": return Object.fromEntries(Object.entries(v.v).map(([k,v]) => [k,unpack(v)]));
-      default: throw new PluginError("INTERNAL", "无效桥接数据");
+      default: throw new PluginError("INTERNAL", "無效橋接資料");
     }
   }
   function unwrap(s) { const v = JSON.parse(s); if (!v.ok) throw new PluginError(v.error.code,v.error.message,v.error); return unpack(v.value); }
   function sync(op, params) {
-    if (current && !scopes.has(current)) throw new PluginError("CANCELLED", "调用已经结束");
+    if (current && !scopes.has(current)) throw new PluginError("CANCELLED", "調用已經結束");
     return unwrap(syncNative(op, JSON.stringify(pack(params)), current || ""));
   }
   function scope() {
-    if (factoryMode) throw new PluginError("UNSUPPORTED", "工厂执行期间不可使用异步宿主模块");
+    if (factoryMode) throw new PluginError("UNSUPPORTED", "工廠執行期間不可使用異步宿主模塊");
     const s = scopes.get(current);
-    if (!s || s.signal.aborted) throw new PluginError("CANCELLED", "调用已经结束");
+    if (!s || s.signal.aborted) throw new PluginError("CANCELLED", "調用已經結束");
     return s;
   }
   function host(op, params, signal) {
     const s = scope(), owner = current, id = String(++serial);
     let cleanup = () => {};
     const promise = new Promise((resolve,reject) => {
-      if (signal?.aborted) { reject(new PluginError("CANCELLED", "请求已取消")); return; }
+      if (signal?.aborted) { reject(new PluginError("CANCELLED", "請求已取消")); return; }
       const abort = () => {
         if (!pending.has(id)) return;
         pending.delete(id); sendNative(JSON.stringify({ kind:"abort", id, scope:owner }));
-        cleanup(); reject(new PluginError("CANCELLED", "请求已取消"));
+        cleanup(); reject(new PluginError("CANCELLED", "請求已取消"));
       };
       signal?.addEventListener("abort", abort);
       cleanup = () => signal?.removeEventListener("abort", abort);
@@ -86,7 +86,7 @@
   }
   class AbortController {
     constructor() {this.signal=new AbortSignal();}
-    abort(reason=new PluginError("CANCELLED","调用已取消")) {
+    abort(reason=new PluginError("CANCELLED","調用已取消")) {
       const s=this.signal;if(s.aborted)return;s.aborted=true;s.reason=reason;
       for(const fn of [...s._listeners]){try{fn.call(s,{type:"abort",target:s});}catch{}}
       try{s.onabort?.({type:"abort",target:s});}catch{}
@@ -127,17 +127,17 @@
   let timers=new Map();
   function setTimeout(fn,ms=0,...args){
     if(typeof fn!=="function")throw new TypeError("setTimeout requires a function");
-    scope();if(timers.size>=64)throw new PluginError("RATE_LIMITED","定时器数量超限");
+    scope();if(timers.size>=64)throw new PluginError("RATE_LIMITED","定時器數量超限");
     const id=++serial,owner=current,c=new AbortController();timers.set(id,{owner,c});
     host("sleep",{ms:Math.min(60000,Math.max(0,Number(ms)||0))},c.signal).then(()=>{timers.delete(id);if(scopes.has(owner))fn(...args);},()=>{timers.delete(id);});return id;
   }
   function clearTimeout(id){timers.get(id)?.c.abort();timers.delete(id);}
   function clean(owner){
     for(const[id,t]of timers)if(t.owner===owner)clearTimeout(id);
-    for(const[id,p]of pending)if(p.owner===owner){pending.delete(id);p.cleanup();p.reject(new PluginError("CANCELLED","调用已结束"));sendNative(JSON.stringify({kind:"abort",id,scope:owner}));}
+    for(const[id,p]of pending)if(p.owner===owner){pending.delete(id);p.cleanup();p.reject(new PluginError("CANCELLED","調用已結束"));sendNative(JSON.stringify({kind:"abort",id,scope:owner}));}
     scopes.delete(owner);
   }
-  function errorValue(e){return e instanceof PluginError?{code:e.code,message:e.message,retryable:e.retryable,retryAfterSec:e.retryAfterSec,details:e.details}:{code:"INTERNAL",message:"插件执行失败",details:{message:String(e?.stack||e)}};}
+  function errorValue(e){return e instanceof PluginError?{code:e.code,message:e.message,retryable:e.retryable,retryAfterSec:e.retryAfterSec,details:e.details}:{code:"INTERNAL",message:"插件執行失敗",details:{message:String(e?.stack||e)}};}
   const methods={media:["getDetail","resolvePlayback","listEpisodes","matchUrl"],live:["getGroups","listChannels","resolve","getProgrammes"],articles:["list","getDetail"],resolver:["resolve"],search:["search","getFilters","suggest","trending"],home:["getSections","listSection"],catalog:["getCategories","list","getFilters"],feed:["list"],endpoints:["list"],auth:["getMethods","submit","getProfile","logout"],ui:["getActions","submit"],library:["listMedia","listFolders","listFollowing"],progress:["report"],updates:["check"],comments:["list","send","like"],interact:["like","favorite","follow"]};
   const api={
     promiseHook(kind,p,parent){
@@ -155,7 +155,7 @@
         utf8Encode:text=>sync("codec.utf8Encode",{text}),utf8Decode:data=>sync("codec.decodeText",{data,charset:"utf-8"}),decodeText:(data,charset)=>sync("codec.decodeText",{data,charset})
       };
       const crypto={digest:(algorithm,data)=>sync("crypto.digest",{algorithm,data}),hmac:(algorithm,key,data)=>sync("crypto.hmac",{algorithm,key,data}),aesEncrypt:(params,data)=>sync("crypto.aesEncrypt",{...params,data}),aesDecrypt:(params,data)=>sync("crypto.aesDecrypt",{...params,data}),rsaEncrypt:(params,data)=>sync("crypto.rsaEncrypt",{...params,data}),randomBytes:length=>sync("crypto.randomBytes",{length}),randomUUID:()=>sync("crypto.randomUUID",{})};
-      const hg={PluginError,env:deepFreeze(configEnv(meta,media,webLogin)),endpoint:Object.freeze({current:deepFreeze(endpoint),url(path){if(!endpoint)throw new PluginError("UNSUPPORTED","当前尚无站点线路");const u=new URL(path,endpoint.url);if(!path.startsWith("/")||path.startsWith("//")||u.origin!==endpoint.url)throw new PluginError("INVALID_ARGUMENT","路径必须位于当前 origin");return u.href;}}),settings:Object.freeze({get:key=>Object.hasOwn(settings,key)?structuredClone(settings[key]):undefined,getAll:()=>structuredClone(settings)}),log,codec,crypto,
+      const hg={PluginError,env:deepFreeze(configEnv(meta,media,webLogin)),endpoint:Object.freeze({current:deepFreeze(endpoint),url(path){if(!endpoint)throw new PluginError("UNSUPPORTED","當前尚無站點線路");const u=new URL(path,endpoint.url);if(!path.startsWith("/")||path.startsWith("//")||u.origin!==endpoint.url)throw new PluginError("INVALID_ARGUMENT","路徑必須位於當前 origin");return u.href;}}),settings:Object.freeze({get:key=>Object.hasOwn(settings,key)?structuredClone(settings[key]):undefined,getAll:()=>structuredClone(settings)}),log,codec,crypto,
         http:{fetch(req){const{signal,...params}=req;return host("http",params,signal);}},
         ...(webLogin ? {webview:Object.freeze({open:params=>host("webview.open",params)})} : {}),
         cookies:Object.fromEntries(["get","set","clear"].map(op=>[op,params=>host("cookies."+op,params||{})])),
@@ -164,7 +164,7 @@
       };
       function node(handle){return Object.freeze({get tag(){return sync("html.node",{handle,op:"tag"});},select:selector=>sync("html.node",{handle,op:"select",selector}).map(node),first(selector){return this.select(selector)[0]??null;},text:()=>sync("html.node",{handle,op:"text"}),ownText:()=>sync("html.node",{handle,op:"ownText"}),attr:name=>sync("html.node",{handle,op:"attr",name}),attrs:()=>sync("html.node",{handle,op:"attrs"}),html:()=>sync("html.node",{handle,op:"html"}),outerHtml:()=>sync("html.node",{handle,op:"outerHtml"}),parent(){const h=sync("html.node",{handle,op:"parent"});return h===null?null:node(h);},children:()=>sync("html.node",{handle,op:"children"}).map(node)});}
       factoryMode=true;try{plugin=await factory(hg);}finally{factoryMode=false;}
-      if(!plugin||typeof plugin!=="object")throw new PluginError("INTERNAL","工厂必须返回插件对象");
+      if(!plugin||typeof plugin!=="object")throw new PluginError("INTERNAL","工廠必須返回插件對象");
       const available=[];
       for(const [space,names] of Object.entries({media:["getDetail","resolvePlayback"],live:["getGroups","listChannels","resolve"],articles:methods.articles,resolver:["resolve"],search:["search"],home:["getSections"],catalog:["getCategories","list"],feed:["list"],endpoints:["list"],auth:methods.auth,ui:methods.ui,library:["listMedia"],progress:["report"],updates:["check"],comments:["list"],interact:[]})) {
         if(plugin[space]!==undefined && (!plugin[space] || typeof plugin[space]!=="object" || names.some(name=>typeof plugin[space][name]!=="function")))
@@ -173,8 +173,8 @@
       for(const[space,names]of Object.entries(methods))for(const name of names)if(typeof plugin[space]?.[name]==="function")available.push(`${space}.${name}`);
       if(typeof plugin.transformResource==="function")available.push("transformResource");
       const required=meta.kind==="resolver"?["resolver.resolve"]:available.some(x=>x.startsWith("media."))?["media.getDetail","media.resolvePlayback"]:[];
-      if(meta.kind!=="resolver"&&!required.length&&!available.includes("live.resolve"))throw new PluginError("INTERNAL","数据源至少实现 media 或 live");
-      if(meta.kind!=="resolver"&&!available.includes("media.getDetail")&&["home.getSections","catalog.list","search.search","feed.list","library.listMedia"].some(m=>available.includes(m)))throw new PluginError("INTERNAL","返回点播条目的能力要求同时实现 media");
+      if(meta.kind!=="resolver"&&!required.length&&!available.includes("live.resolve"))throw new PluginError("INTERNAL","資料源至少實現 media 或 live");
+      if(meta.kind!=="resolver"&&!available.includes("media.getDetail")&&["home.getSections","catalog.list","search.search","feed.list","library.listMedia"].some(m=>available.includes(m)))throw new PluginError("INTERNAL","返回點播條目的能力要求同時實現 media");
       if(required.some(x=>!available.includes(x)))throw new PluginError("INTERNAL","插件缺少必需方法");
       return JSON.stringify(available);
     },
@@ -183,13 +183,13 @@
       const ctx=Object.freeze({requestId:id,get deadline(){return state.deadline;},signal:controller.signal});
       Promise.resolve().then(()=>{
         const parts=method.split("."),target=parts.length===1?plugin:plugin[parts[0]],fn=target?.[parts.at(-1)];
-        if(typeof fn!=="function")throw new PluginError("UNSUPPORTED","未实现该能力");
+        if(typeof fn!=="function")throw new PluginError("UNSUPPORTED","未實現該能力");
         return fn.call(target,unpack(JSON.parse(params)),ctx);
       }).then(value=>{
         try { finishNative(id,JSON.stringify({ok:true,value:pack(value)})); }
-        catch(e) { finishNative(id,JSON.stringify({ok:false,error:{code:'INTERNAL',message:'插件返回了不可传递的数据'}})); }
+        catch(e) { finishNative(id,JSON.stringify({ok:false,error:{code:'INTERNAL',message:'插件返回了不可傳遞的資料'}})); }
         finally { clean(id); }
-      },e=>{try{finishNative(id,JSON.stringify({ok:false,error:errorValue(e)}));}catch{finishNative(id,JSON.stringify({ok:false,error:{code:'INTERNAL',message:'插件执行失败'}}));}finally{clean(id);}});
+      },e=>{try{finishNative(id,JSON.stringify({ok:false,error:errorValue(e)}));}catch{finishNative(id,JSON.stringify({ok:false,error:{code:'INTERNAL',message:'插件執行失敗'}}));}finally{clean(id);}});
       current=before;
     },
     setDeadline(id, value) {
@@ -201,7 +201,7 @@
     dispose(){for(const id of [...scopes.keys()])clean(id);current=null;if(typeof plugin?.dispose==="function")plugin.dispose();},
     pack,unpack
   };
-  function configEnv(meta,media,webLogin){return {protocol:"1.0.0-dev",app:{name:"HGhub",version:"0.0.1"},plugin:{id:meta.id,version:meta.version},platform:sync("env",{}).platform,locale:"zh-CN",features:webLogin?["charset.legacy","webview"]:["charset.legacy"],media};}
+  function configEnv(meta,media,webLogin){return {protocol:"1.0.0-dev",app:{name:"HGhub",version:"0.0.1"},plugin:{id:meta.id,version:meta.version},platform:sync("env",{}).platform,locale:"zh-HK",features:webLogin?["charset.legacy","webview"]:["charset.legacy"],media};}
   function structuredClone(v){return unpack(pack(v));}
   Object.assign(globalThis,{AbortSignal,AbortController,TextEncoder,TextDecoder,URL,URLSearchParams,setTimeout,clearTimeout,structuredClone,
     queueMicrotask:fn=>Promise.resolve().then(fn),

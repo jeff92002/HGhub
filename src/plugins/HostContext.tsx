@@ -55,7 +55,7 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   }, [updates.policy.autoInstall, updates.items.map(i => `${i.id}:${i.status}:${i.version}`).join("|")]);
   const [prefs, setPreferences] = useState<Preferences>(readPreferences);
   const setPrefs = useCallback((p: Partial<Preferences>) => setPreferences(old => ({ ...old, ...p })), []);
-  useEffect(() => { try { localStorage.setItem("hpp.preferences", JSON.stringify(prefs)); } catch { setError("无法保存显示偏好"); } }, [prefs]);
+  useEffect(() => { try { localStorage.setItem("hpp.preferences", JSON.stringify(prefs)); } catch { setError("無法保存顯示偏好"); } }, [prefs]);
   const refreshLibrary = useCallback(async () => { setLibrary(await pluginCommand<LibraryEntry[]>("library.list")); }, []);
   const reload = useCallback(async () => {
     try { setPlugins(await pluginCommand<InstalledPlugin[]>("list")); setError(""); }

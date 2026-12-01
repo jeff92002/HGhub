@@ -24,7 +24,7 @@ export function usePagedPlugin<T extends { id: string }>({ plugin, method, args 
       const oldItems = cursor === undefined ? [] : current.current?.items || [], ids = new Set(oldItems.map(i => i.id));
       const items = [...oldItems, ...result.items.filter(item => { if (ids.has(item.id)) return false; ids.add(item.id); return true; })];
       const repeated = result.next !== undefined && result.next !== null && consumed.current.has(result.next);
-      if (repeated) setWarning("来源返回了重复分页游标，已停止继续加载。");
+      if (repeated) setWarning("來源返回了重複分頁遊標，已停止繼續載入。");
       current.current = { ...result, items, next: repeated ? null : result.next }; setPage(current.current);
     } catch (e) { if (n === epoch.current && (e as { code?: string }).code !== "CANCELLED") setError(pluginError(e)); }
     finally { if (n === epoch.current) { lock.current = false; setBusy(false); } }
@@ -38,7 +38,7 @@ export function usePagedPlugin<T extends { id: string }>({ plugin, method, args 
   return { page, busy, error, warning, refresh: () => load(undefined, true), retry: () => load(failed.current, true), more: () => load(current.current?.next || undefined) };
 }
 
-export function PageLoadMore({ next, busy, error, more, label = "加载更多", auto = true }: {
+export function PageLoadMore({ next, busy, error, more, label = "載入更多", auto = true }: {
   next?: string | null; busy: boolean; error: string; more: () => void; label?: string; auto?: boolean;
 }) {
   const sentinel = useRef<HTMLDivElement>(null), latest = useRef(more); latest.current = more;
@@ -50,5 +50,5 @@ export function PageLoadMore({ next, busy, error, more, label = "加载更多", 
     }, { root: node.closest(".hpp-scroll"), rootMargin: "0px 0px 120px 0px" });
     observer.observe(node); return () => observer.disconnect();
   }, [next, busy, error, auto]);
-  return <><div ref={sentinel} className="hpp-page-sentinel" aria-hidden="true"/><button className="hpp-more" disabled={busy || !next} onClick={more}>{busy ? "正在加载…" : next ? label : "没有更多内容"}</button></>;
+  return <><div ref={sentinel} className="hpp-page-sentinel" aria-hidden="true"/><button className="hpp-more" disabled={busy || !next} onClick={more}>{busy ? "正在載入…" : next ? label : "沒有更多內容"}</button></>;
 }

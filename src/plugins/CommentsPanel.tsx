@@ -9,9 +9,9 @@ export default function CommentsPanel({ plugin, mediaId, episodeId, articleId, e
   const [open, setOpen] = useState(embedded), [scope, setScope] = useState("media");
   if (!plugin.methods.includes("comments.list")) return null;
   const target: CommentTarget = articleId ? { kind: "article", articleId } : { kind: "media", mediaId: mediaId!, ...(scope === "episode" && episodeId ? { episodeId } : {}) };
-  return <section className="hpp-comments" aria-label="评论面板">
-    {!embedded && <div className="hpp-section-title"><h3>评论</h3><button aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? "收起评论" : "查看评论"}</button></div>}
-    {open && <>{!articleId && <div className="hpp-source-tabs"><button aria-pressed={scope === "media"} onClick={() => setScope("media")}>作品评论</button>{episodeId && <button aria-pressed={scope === "episode"} onClick={() => setScope("episode")}>当前分集评论</button>}</div>}
+  return <section className="hpp-comments" aria-label="評論面板">
+    {!embedded && <div className="hpp-section-title"><h3>評論</h3><button aria-expanded={open} onClick={() => setOpen(v => !v)}>{open ? "收起評論" : "查看評論"}</button></div>}
+    {open && <>{!articleId && <div className="hpp-source-tabs"><button aria-pressed={scope === "media"} onClick={() => setScope("media")}>作品評論</button>{episodeId && <button aria-pressed={scope === "episode"} onClick={() => setScope("episode")}>當前分集評論</button>}</div>}
       <CommentList key={JSON.stringify(target)} plugin={plugin} target={target}/></>}
   </section>;
 }
@@ -46,20 +46,20 @@ function CommentList({ plugin, target, onUnsupported }: { plugin: InstalledPlugi
       if (result) setPage(old => ({ ...old, items: mergeComments([result], old?.items || []) }));
       else await load();
     } catch (e) {
-      if ((e as { code?: string })?.code === "UNSUPPORTED") { setCanSend(false); setError("此来源不支持向这里发送评论。"); }
+      if ((e as { code?: string })?.code === "UNSUPPORTED") { setCanSend(false); setError("此來源不支持向這裏發送評論。"); }
       else failure(e);
     }
     finally { lock.current = false; setSending(false); }
   };
-  return <div className="hpp-comment-list" aria-label={target.kind === "replies" ? "回复列表" : "评论列表"}>
-    <Notice error={error}/>{unsupported ? <p className="hpp-muted">此来源不支持这类评论。</p> : <>
+  return <div className="hpp-comment-list" aria-label={target.kind === "replies" ? "回覆列表" : "評論列表"}>
+    <Notice error={error}/>{unsupported ? <p className="hpp-muted">此來源不支持這類評論。</p> : <>
       {page?.items.map(comment => <CommentRow key={comment.id} plugin={plugin} comment={comment}/>)}
-      {loading && <p role="status">正在读取评论…</p>}{!loading && page && !page.items.length && <p className="hpp-muted">还没有评论。</p>}
-      {page?.next && <button disabled={loading || sending} onClick={() => void load(page.next || undefined)}>更多评论</button>}
-      {!page && !loading && error && <button onClick={() => void load()}>重试评论</button>}
+      {loading && <p role="status">正在讀取評論…</p>}{!loading && page && !page.items.length && <p className="hpp-muted">還沒有評論。</p>}
+      {page?.next && <button disabled={loading || sending} onClick={() => void load(page.next || undefined)}>更多評論</button>}
+      {!page && !loading && error && <button onClick={() => void load()}>重試評論</button>}
       {canSend && plugin.methods.includes("comments.send") && <form className="hpp-comment-compose" onSubmit={e => { e.preventDefault(); void send(); }}>
-        <label>写{target.kind === "replies" ? "回复" : "评论"}<textarea aria-label={target.kind === "replies" ? "回复内容" : "评论内容"} value={text} maxLength={5000} required disabled={sending} onChange={e => setText(e.target.value)}/></label>
-        <button type="submit" disabled={loading || sending || !text.trim()}>{sending ? "正在发送…" : target.kind === "replies" ? "发送回复" : "发送评论"}</button>
+        <label>寫{target.kind === "replies" ? "回覆" : "評論"}<textarea aria-label={target.kind === "replies" ? "回覆內容" : "評論內容"} value={text} maxLength={5000} required disabled={sending} onChange={e => setText(e.target.value)}/></label>
+        <button type="submit" disabled={loading || sending || !text.trim()}>{sending ? "正在發送…" : target.kind === "replies" ? "發送回覆" : "發送評論"}</button>
       </form>}
     </>}
   </div>;
@@ -81,10 +81,10 @@ function CommentRow({ plugin, comment }: { plugin: InstalledPlugin; comment: Com
     }
     finally { lock.current = false; setBusy(false); }
   };
-  return <article className="hpp-comment"><div className="hpp-comment-author">{avatar[0] && <img src={avatar[0]} alt="" loading="lazy"/>}<strong>{comment.author.name}</strong>{comment.pinned && <small>置顶</small>}{comment.region && <small>{comment.region}</small>}{comment.createdAt !== undefined && <time>{new Date(comment.createdAt).toLocaleString()}</time>}</div>
+  return <article className="hpp-comment"><div className="hpp-comment-author">{avatar[0] && <img src={avatar[0]} alt="" loading="lazy"/>}<strong>{comment.author.name}</strong>{comment.pinned && <small>置頂</small>}{comment.region && <small>{comment.region}</small>}{comment.createdAt !== undefined && <time>{new Date(comment.createdAt).toLocaleString()}</time>}</div>
     <p className="hpp-comment-text">{comment.text}</p><Notice error={error}/><div className="hpp-source-tabs">
-      {canLike && plugin.methods.includes("comments.like") && <button disabled={busy} aria-pressed={!!liked} onClick={() => void like()}>{liked ? "取消评论点赞" : "点赞评论"}{likes !== undefined ? ` · ${likes}` : ""}</button>}
-      {!unsupported && <button aria-expanded={replies} onClick={() => setReplies(v => !v)}>{replies ? "收起回复" : `查看回复${comment.replyCount !== undefined ? ` · ${comment.replyCount}` : ""}`}</button>}
+      {canLike && plugin.methods.includes("comments.like") && <button disabled={busy} aria-pressed={!!liked} onClick={() => void like()}>{liked ? "取消評論點贊" : "點贊評論"}{likes !== undefined ? ` · ${likes}` : ""}</button>}
+      {!unsupported && <button aria-expanded={replies} onClick={() => setReplies(v => !v)}>{replies ? "收起回覆" : `查看回復${comment.replyCount !== undefined ? ` · ${comment.replyCount}` : ""}`}</button>}
     </div>{replies ? <CommentList plugin={plugin} target={{ kind: "replies", commentId: comment.id }} onUnsupported={() => { setUnsupported(true); setReplies(false); }}/>
       : !!comment.replies?.length && <div className="hpp-comment-preview">{comment.replies.map(reply => <p key={reply.id}><strong>{reply.author.name}：</strong>{reply.text}</p>)}</div>}
   </article>;

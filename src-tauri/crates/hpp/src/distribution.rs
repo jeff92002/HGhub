@@ -15,7 +15,7 @@ pub trait DocumentReader: Send + Sync {
     fn resolve_relative(&self, _base: &str, _reference: &str) -> Result<String> {
         Err(PluginError::new(
             "UNSUPPORTED",
-            "请先选择列表所在目录并授权，或分别选择插件文件",
+            "請先選擇列表所在目錄並授權，或分別選擇插件檔案",
         ))
     }
 }
@@ -120,7 +120,7 @@ impl Drop for Operation<'_> {
 impl Distribution {
     pub(super) fn begin(&self, id: &str) -> Result<Operation<'_>> {
         if id.is_empty() || id.len() > 128 {
-            return Err(PluginError::invalid("requestId 无效"));
+            return Err(PluginError::invalid("requestId 無效"));
         }
         let mut active = self.active.lock().unwrap();
         if active.contains_key(id) {
@@ -208,9 +208,9 @@ pub(super) fn validate_distribution_location(location: &str) -> Result<()> {
     if !remote(location) {
         return Ok(());
     }
-    let url = Url::parse(location).map_err(|_| PluginError::invalid("插件分发地址无效"))?;
+    let url = Url::parse(location).map_err(|_| PluginError::invalid("插件分發地址無效"))?;
     if url.scheme() != "https" {
-        return Err(PluginError::invalid("远程插件分发地址必须使用 HTTPS"));
+        return Err(PluginError::invalid("遠程插件分發地址必須使用 HTTPS"));
     }
     Ok(())
 }
@@ -225,21 +225,21 @@ pub(super) fn validate_candidate_transport(candidate: &Candidate) -> Result<()> 
 fn utf8(bytes: Vec<u8>) -> Result<String> {
     String::from_utf8(bytes)
         .map(|s| s.trim_start_matches('\u{feff}').to_string())
-        .map_err(|_| PluginError::invalid("插件文件必须为 UTF-8"))
+        .map_err(|_| PluginError::invalid("插件檔案必須為 UTF-8"))
 }
 fn manifest(text: &str) -> Result<Option<Value>> {
     match serde_json::from_str::<Value>(text) {
         Ok(v) => {
             let entries = v["plugins"]
                 .as_array()
-                .ok_or_else(|| PluginError::invalid("JSON 文件必须包含 plugins 数组"))?;
+                .ok_or_else(|| PluginError::invalid("JSON 檔案必須包含 plugins 數組"))?;
             if text.len() > MANIFEST_LIMIT || entries.len() > 500 {
-                return Err(PluginError::invalid("插件列表超过 1 MiB 或 500 个条目"));
+                return Err(PluginError::invalid("插件列表超過 1 MiB 或 500 個條目"));
             }
             Ok(Some(v))
         }
         Err(e) if text.trim_start().starts_with('{') => {
-            Err(PluginError::invalid(format!("插件列表 JSON 无效：{e}")))
+            Err(PluginError::invalid(format!("插件列表 JSON 無效：{e}")))
         }
         Err(_) => Ok(None),
     }
@@ -252,9 +252,9 @@ fn resolve_entry(
     if remote(base) {
         let url = Url::parse(base)
             .and_then(|u| u.join(reference))
-            .map_err(|_| PluginError::invalid("列表条目地址无效"))?;
+            .map_err(|_| PluginError::invalid("列表條目地址無效"))?;
         if url.scheme() != "https" {
-            return Err(PluginError::invalid("远程列表只能引用 HTTPS 插件"));
+            return Err(PluginError::invalid("遠程列表只能引用 HTTPS 插件"));
         }
         return Ok(url.into());
     }
@@ -262,26 +262,26 @@ fn resolve_entry(
         validate_distribution_location(reference)?;
         return Url::parse(reference)
             .map(String::from)
-            .map_err(|_| PluginError::invalid("列表条目地址无效"));
+            .map_err(|_| PluginError::invalid("列表條目地址無效"));
     }
     if base.starts_with("content://") {
         return reader
-            .ok_or_else(|| PluginError::new("UNSUPPORTED", "当前宿主不支持目录授权"))?
+            .ok_or_else(|| PluginError::new("UNSUPPORTED", "當前宿主不支持目錄授權"))?
             .resolve_relative(base, reference);
     }
-    let base = Url::from_file_path(base).map_err(|_| PluginError::invalid("本地列表路径无效"))?;
+    let base = Url::from_file_path(base).map_err(|_| PluginError::invalid("本地列表路徑無效"))?;
     base.join(reference)
-        .map_err(|_| PluginError::invalid("本地条目路径无效"))?
+        .map_err(|_| PluginError::invalid("本地條目路徑無效"))?
         .to_file_path()
         .map(|p| p.to_string_lossy().into_owned())
-        .map_err(|_| PluginError::invalid("本地列表条目只能使用文件或 HTTPS 地址"))
+        .map_err(|_| PluginError::invalid("本地列表條目只能使用檔案或 HTTPS 地址"))
 }
 
 impl PluginManager {
     fn distribution_network(&self) -> Result<Network> {
         Network::new(
             Meta::parse(
-                json!({"id":"host.distribution","name":"插件分发","version":"0.0.1","protocol":1,"allowInsecureHttp":false}),
+                json!({"id":"host.distribution","name":"插件分發","version":"0.0.1","protocol":1,"allowInsecureHttp":false}),
             )?,
             self.root.join(".distribution"),
             self.strict,
@@ -300,12 +300,12 @@ impl PluginManager {
             if meta["ok"] != true {
                 return Err(PluginError::new(
                     "NETWORK",
-                    format!("下载失败：HTTP {}", meta["status"]),
+                    format!("下載失敗：HTTP {}", meta["status"]),
                 ));
             }
             let bytes = response
                 .field("data")
-                .ok_or_else(|| PluginError::internal("下载缺少内容"))?
+                .ok_or_else(|| PluginError::internal("下載缺少內容"))?
                 .bytes()?;
             Ok(Document {
                 text: utf8(bytes)?,
@@ -315,15 +315,15 @@ impl PluginManager {
             let reader = self
                 .document_reader
                 .clone()
-                .ok_or_else(|| PluginError::new("UNSUPPORTED", "当前宿主不支持文件提供者地址"))?;
+                .ok_or_else(|| PluginError::new("UNSUPPORTED", "當前宿主不支持檔案提供者地址"))?;
             let owned = location.to_string();
             let read = tokio::task::spawn_blocking(move || reader.read(&owned, JS_LIMIT));
             let bytes = tokio::select! {
                 _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-                result = read => result.map_err(|_| PluginError::internal("读取所选文件失败"))??,
+                result = read => result.map_err(|_| PluginError::internal("讀取所選檔案失敗"))??,
             };
             if bytes.len() > JS_LIMIT {
-                return Err(PluginError::invalid("插件文件超过 2 MiB"));
+                return Err(PluginError::invalid("插件檔案超過 2 MiB"));
             }
             Ok(Document {
                 text: utf8(bytes)?,
@@ -337,7 +337,7 @@ impl PluginManager {
                 .take((JS_LIMIT + 1) as u64)
                 .read_to_end(&mut bytes)?;
             if bytes.len() > JS_LIMIT {
-                return Err(PluginError::invalid("插件文件超过 2 MiB"));
+                return Err(PluginError::invalid("插件檔案超過 2 MiB"));
             }
             Ok(Document {
                 text: utf8(bytes)?,
@@ -349,7 +349,7 @@ impl PluginManager {
         let copy = code.to_string();
         tokio::task::spawn_blocking(move || runtime::inspect(&copy))
             .await
-            .map_err(|_| PluginError::internal("插件检查失败"))?
+            .map_err(|_| PluginError::internal("插件檢查失敗"))?
     }
     async fn candidates(
         &self,
@@ -375,13 +375,13 @@ impl PluginManager {
                     // Reuse exactly the plugin's identity and version validation rules.
                     Meta::parse(identity)?;
                     if reference.is_empty() {
-                        return Err(PluginError::invalid("列表条目缺少 url"));
+                        return Err(PluginError::invalid("列表條目缺少 url"));
                     }
                     resolve_entry(&base, &reference, reader.as_deref())
                 });
                 let parsed = tokio::select! {
                     _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-                    result = resolve => result.map_err(|_| PluginError::internal("解析列表条目失败"))?,
+                    result = resolve => result.map_err(|_| PluginError::internal("解析列表條目失敗"))?,
                 };
                 let (source, error) = match parsed {
                     Ok(v) => (v, None),
@@ -456,10 +456,10 @@ impl PluginManager {
         request_id: &str,
     ) -> Result<ImportPreview> {
         if locations.is_empty() || locations.len() > 500 {
-            return Err(PluginError::invalid("一次选择 1 至 500 个文件或地址"));
+            return Err(PluginError::invalid("一次選擇 1 至 500 個檔案或地址"));
         }
         let op = self.distribution.begin(request_id)?;
-        let mut name = "导入插件".to_string();
+        let mut name = "導入插件".to_string();
         let mut description = String::new();
         let mut items = vec![];
         let mut subscriptions = vec![];
@@ -529,7 +529,7 @@ impl PluginManager {
                 }),
             }
             if items.len() > 500 {
-                return Err(PluginError::invalid("本次导入超过 500 个条目"));
+                return Err(PluginError::invalid("本次導入超過 500 個條目"));
             }
         }
         if op.cancel.is_cancelled() {
@@ -553,7 +553,7 @@ impl PluginManager {
             .filter(|p| p.created.elapsed() < Duration::from_secs(900))
             .and_then(|p| p.subscriptions.iter().find(|s| s.location == location))
             .cloned()
-            .ok_or_else(|| PluginError::invalid("只能保存当前预览中的远程插件列表"))?;
+            .ok_or_else(|| PluginError::invalid("只能保存當前預覽中的遠程插件列表"))?;
         self.updater.subscription_save(subscription)?;
         Ok(self.update_state())
     }
@@ -574,13 +574,13 @@ impl PluginManager {
             let pending = staged
                 .get(token)
                 .filter(|p| p.created.elapsed() < Duration::from_secs(900))
-                .ok_or_else(|| PluginError::invalid("导入预览已过期，请重新读取"))?;
+                .ok_or_else(|| PluginError::invalid("導入預覽已過期，請重新讀取"))?;
             if selected.is_empty()
                 || selected
                     .iter()
                     .any(|k| !pending.items.iter().any(|c| &c.info.key == k))
             {
-                return Err(PluginError::invalid("请选择有效的插件条目"));
+                return Err(PluginError::invalid("請選擇有效的插件條目"));
             }
             staged.remove(token).unwrap()
         };
@@ -611,7 +611,7 @@ impl PluginManager {
                     .as_ref()
                     .is_some_and(|(id, version)| id != &meta.id || version != &meta.version)
                 {
-                    return Err(PluginError::invalid("文件的 id 或 version 与列表不一致"));
+                    return Err(PluginError::invalid("檔案的 id 或 version 與列表不一致"));
                 }
                 if op.cancel.is_cancelled() {
                     return Err(PluginError::cancelled());
@@ -693,25 +693,25 @@ impl PluginManager {
         };
         let origin = Self::update_origin(&entry);
         let Some(origin) = origin else {
-            return Err(PluginError::new("UNSUPPORTED", "没有更新地址"));
+            return Err(PluginError::new("UNSUPPORTED", "沒有更新地址"));
         };
         let mut next_origin = origin.clone();
         let code = if origin.kind == "manifest" {
             let location = origin
                 .manifest
                 .as_ref()
-                .ok_or_else(|| PluginError::invalid("缺少来源列表"))?;
+                .ok_or_else(|| PluginError::invalid("缺少來源列表"))?;
             let document = self.load_document(location, cancel).await?;
             if manifest(&document.text)?.is_none() {
-                return Err(PluginError::invalid("来源列表已不再是 JSON 插件列表"));
+                return Err(PluginError::invalid("來源列表已不再是 JSON 插件列表"));
             }
             let (_, _, candidates) = self.candidates(location, document, cancel).await?;
             let mut matching = candidates.into_iter().filter(|c| c.info.id == id);
             let candidate = matching
                 .next()
-                .ok_or_else(|| PluginError::new("NOT_FOUND", "来源列表已不包含该插件"))?;
+                .ok_or_else(|| PluginError::new("NOT_FOUND", "來源列表已不包含該插件"))?;
             if matching.next().is_some() {
-                return Err(PluginError::invalid("来源列表包含重复插件 ID"));
+                return Err(PluginError::invalid("來源列表包含重複插件 ID"));
             }
             if let Some(error) = candidate.info.error {
                 return Err(error);
@@ -727,7 +727,7 @@ impl PluginManager {
             let meta = Self::inspect_document(&code).await?;
             if meta.id != id || meta.version != candidate.info.version {
                 return Err(PluginError::invalid(
-                    "更新文件的 id 或 version 与来源列表不一致",
+                    "更新檔案的 id 或 version 與來源列表不一致",
                 ));
             }
             code
@@ -736,7 +736,7 @@ impl PluginManager {
         };
         let meta = Self::inspect_document(&code).await?;
         if meta.id != id {
-            return Err(PluginError::invalid("更新文件的插件 ID 不一致"));
+            return Err(PluginError::invalid("更新檔案的插件 ID 不一致"));
         }
         if model::version(&meta.version)? <= model::version(&entry.meta.version)? {
             return Ok(None);
@@ -768,13 +768,13 @@ impl PluginManager {
             .updater
             .work
             .try_lock()
-            .map_err(|_| PluginError::new("RATE_LIMITED", "已有插件更新检查或安装正在运行"))?;
+            .map_err(|_| PluginError::new("RATE_LIMITED", "已有插件更新檢查或安裝正在運行"))?;
         let (items, statuses) = self.collect_updates(ids, request_id, false).await?;
         self.capture_updates(&items).await?;
         Ok(UpdateCheck {
             preview: self.distribution.stage(
                 "插件更新".into(),
-                "选择要安装的更新。替换时会停止该插件的播放。".into(),
+                "選擇要安裝的更新。替換時會停止該插件的播放。".into(),
                 items,
                 true,
                 vec![],
@@ -789,7 +789,7 @@ impl PluginManager {
         automatic: bool,
     ) -> Result<(Vec<Candidate>, Vec<UpdateStatus>)> {
         if ids.len() > 500 {
-            return Err(PluginError::invalid("更新检查超过 500 个插件"));
+            return Err(PluginError::invalid("更新檢查超過 500 個插件"));
         }
         let op = self.distribution.begin(request_id)?;
         let mut items = vec![];
@@ -802,7 +802,7 @@ impl PluginManager {
             let result = async {
                 let plugin = self.get(&id).await?;
                 let origin = Self::update_origin(&plugin.lock().await.entry)
-                    .ok_or_else(|| PluginError::new("UNSUPPORTED", "没有更新地址"))?;
+                    .ok_or_else(|| PluginError::new("UNSUPPORTED", "沒有更新地址"))?;
                 let address = origin.manifest.as_ref().unwrap_or(&origin.location);
                 if automatic
                     && !self
@@ -829,7 +829,7 @@ impl PluginManager {
                         (
                             "failed",
                             Some(PluginError::invalid(
-                                "暂存更新已满，请安装本批更新后再次检查",
+                                "暫存更新已滿，請安裝本批更新後再次檢查",
                             )),
                         )
                     } else {
@@ -869,10 +869,10 @@ impl PluginManager {
         let snapshot: Snapshot = serde_json::from_slice(&std::fs::read(
             self.root.join(id).join("plugin.previous.json"),
         )?)
-        .map_err(|_| PluginError::invalid("恢复文件损坏"))?;
+        .map_err(|_| PluginError::invalid("恢復檔案損壞"))?;
         let meta = Self::inspect_document(&snapshot.code).await?;
         if meta.id != id {
-            return Err(PluginError::invalid("恢复文件身份不一致"));
+            return Err(PluginError::invalid("恢復檔案身份不一致"));
         }
         self.install_code(
             snapshot.code,

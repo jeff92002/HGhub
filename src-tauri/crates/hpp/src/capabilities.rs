@@ -40,7 +40,7 @@ impl MediaCapabilities {
                 .any(|(i, v)| self.formats[..i].contains(v))
             || (self.formats.is_empty() && !self.codecs.is_empty())
         {
-            return Err(PluginError::invalid("播放能力列表无效"));
+            return Err(PluginError::invalid("播放能力列表無效"));
         }
         Ok(())
     }

@@ -45,7 +45,7 @@ async fn runtime_errors_logging_and_snapshots_follow_contract() {
         .unwrap();
     assert_eq!(
         value["items"][0]["title"],
-        r#"[true,false,false,"INTERNAL","插件出错"]"#
+        r#"[true,false,false,"INTERNAL","插件出錯"]"#
     );
     let value = manager
         .call(

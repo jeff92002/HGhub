@@ -45,7 +45,7 @@ impl Native {
             .checked_add(charge)
             .map_or(true, |total| total > HTML_NATIVE_MEMORY_LIMIT)
         {
-            return Err(PluginError::invalid("HTML 资源预算超限"));
+            return Err(PluginError::invalid("HTML 資源預算超限"));
         }
         Ok(())
     }
@@ -60,7 +60,7 @@ impl Native {
         ids: Vec<dom_query::NodeId>,
     ) -> Result<Vec<u64>> {
         if ids.len() > MAX_HTML_SELECTION_RESULTS {
-            return Err(PluginError::invalid("HTML 查询结果超过节点上限"));
+            return Err(PluginError::invalid("HTML 查詢結果超過節點上限"));
         }
         let mut new_ids = Vec::new();
         for id in &ids {
@@ -74,12 +74,12 @@ impl Native {
             .checked_add(new_ids.len())
             .map_or(true, |total| total > MAX_HTML_HANDLES)
         {
-            return Err(PluginError::invalid("HTML 节点句柄预算超限"));
+            return Err(PluginError::invalid("HTML 節點句柄預算超限"));
         }
         let charge = new_ids
             .len()
             .checked_mul(HTML_HANDLE_CHARGE)
-            .ok_or_else(|| PluginError::invalid("HTML 节点句柄预算超限"))?;
+            .ok_or_else(|| PluginError::invalid("HTML 節點句柄預算超限"))?;
         self.ensure_native_capacity(charge)?;
         for id in new_ids {
             self.next += 1;
@@ -96,11 +96,11 @@ impl Native {
         let string = |k: &str| {
             v[k].as_str()
                 .map(String::from)
-                .ok_or_else(|| PluginError::invalid(format!("缺少文本参数 {k}")))
+                .ok_or_else(|| PluginError::invalid(format!("缺少文本參數 {k}")))
         };
         let bytes = |k: &str| {
             p.field(k)
-                .ok_or_else(|| PluginError::invalid(format!("缺少字节参数 {k}")))?
+                .ok_or_else(|| PluginError::invalid(format!("缺少字節參數 {k}")))?
                 .bytes()
         };
         let json_result = match op {
@@ -145,7 +145,7 @@ impl Native {
                         config,
                     )
                     .decode(s)
-                    .map_err(|_| PluginError::invalid("Base64 格式无效"))?,
+                    .map_err(|_| PluginError::invalid("Base64 格式無效"))?,
                 ));
             }
             "codec.hexEncode" => json!(bytes("data")?
@@ -155,7 +155,7 @@ impl Native {
             "codec.hexDecode" => {
                 let s = string("text")?;
                 if s.len() % 2 != 0 {
-                    return Err(PluginError::invalid("十六进制长度无效"));
+                    return Err(PluginError::invalid("十六進制長度無效"));
                 }
                 return Ok(Transfer::Bytes(
                     s.as_bytes()
@@ -164,7 +164,7 @@ impl Native {
                             std::str::from_utf8(c)
                                 .ok()
                                 .and_then(|s| u8::from_str_radix(s, 16).ok())
-                                .ok_or_else(|| PluginError::invalid("十六进制格式无效"))
+                                .ok_or_else(|| PluginError::invalid("十六進制格式無效"))
                         })
                         .collect::<Result<Vec<_>>>()?,
                 ));
@@ -175,7 +175,7 @@ impl Native {
                 let n = v["length"]
                     .as_u64()
                     .filter(|n| *n <= 65536)
-                    .ok_or_else(|| PluginError::invalid("随机字节长度无效"))?;
+                    .ok_or_else(|| PluginError::invalid("隨機字節長度無效"))?;
                 let mut b = vec![0; n as usize];
                 rand::rngs::OsRng.fill_bytes(&mut b);
                 return Ok(Transfer::Bytes(b));
@@ -198,7 +198,7 @@ impl Native {
                 macro_rules! mac {
                     ($t:ty) => {{
                         let mut m = <hmac::Hmac<$t> as Mac>::new_from_slice(&key)
-                            .map_err(|_| PluginError::invalid("HMAC key 无效"))?;
+                            .map_err(|_| PluginError::invalid("HMAC key 無效"))?;
                         m.update(&data);
                         m.finalize().into_bytes().to_vec()
                     }};
@@ -218,14 +218,14 @@ impl Native {
                 }
                 let data = match p.field("data") {
                     Some(Transfer::Bytes(data)) => data,
-                    _ => return Err(PluginError::invalid("RSA data 必须是 Uint8Array")),
+                    _ => return Err(PluginError::invalid("RSA data 必須是 Uint8Array")),
                 };
                 let pem = string("publicKey")?;
                 // Both decoders validate the modulus (1024–8192 bits) and exponent.
                 let key = PublicKey::from_public_key_pem(&pem)
                     .or_else(|_| PublicKey::from_pkcs1_pem(&pem))
                     .map_err(|_| {
-                        PluginError::invalid("RSA 公钥无效：需要 1024–8192 位 SPKI 或 PKCS#1 PEM")
+                        PluginError::invalid("RSA 公鑰無效：需要 1024–8192 位 SPKI 或 PKCS#1 PEM")
                     })?;
                 // The library uses the operating system RNG; OAEP uses an empty label
                 // and the selected digest for both OAEP and MGF1.
@@ -236,8 +236,8 @@ impl Native {
                     _ => unreachable!(),
                 }
                 .map_err(|error| match error {
-                    rsa::Error::Rng | rsa::Error::Internal => PluginError::internal("RSA 加密失败"),
-                    _ => PluginError::invalid("RSA 明文过长或参数无效"),
+                    rsa::Error::Rng | rsa::Error::Internal => PluginError::internal("RSA 加密失敗"),
+                    _ => PluginError::invalid("RSA 明文過長或參數無效"),
                 })?;
                 return Ok(Transfer::Bytes(encrypted));
             }
@@ -268,13 +268,13 @@ impl Native {
                 } else {
                     url::Url::parse(v["url"].as_str().unwrap_or(""))
                 }
-                .map_err(|_| PluginError::invalid("URL 无效"))?;
+                .map_err(|_| PluginError::invalid("URL 無效"))?;
                 if op == "url.set" {
                     let val = string("value")?;
                     match string("key")?.as_str() {
                         "href" => {
                             u = url::Url::parse(&val)
-                                .map_err(|_| PluginError::invalid("URL 无效"))?
+                                .map_err(|_| PluginError::invalid("URL 無效"))?
                         }
                         "pathname" => u.set_path(&val),
                         "search" => u.set_query(if val.is_empty() {
@@ -289,36 +289,36 @@ impl Native {
                         }),
                         "protocol" => {
                             u.set_scheme(val.trim_end_matches(':'))
-                                .map_err(|_| PluginError::invalid("scheme 无效"))?;
+                                .map_err(|_| PluginError::invalid("scheme 無效"))?;
                         }
                         "hostname" => u
                             .set_host(Some(&val))
-                            .map_err(|_| PluginError::invalid("host 无效"))?,
+                            .map_err(|_| PluginError::invalid("host 無效"))?,
                         "host" => {
                             let other = url::Url::parse(&format!("{}://{val}", u.scheme()))
-                                .map_err(|_| PluginError::invalid("host 无效"))?;
+                                .map_err(|_| PluginError::invalid("host 無效"))?;
                             u.set_host(other.host_str())
-                                .map_err(|_| PluginError::invalid("host 无效"))?;
+                                .map_err(|_| PluginError::invalid("host 無效"))?;
                             u.set_port(other.port())
-                                .map_err(|_| PluginError::invalid("port 无效"))?;
+                                .map_err(|_| PluginError::invalid("port 無效"))?;
                         }
                         "port" => {
                             u.set_port(if val.is_empty() {
                                 None
                             } else {
-                                Some(val.parse().map_err(|_| PluginError::invalid("port 无效"))?)
+                                Some(val.parse().map_err(|_| PluginError::invalid("port 無效"))?)
                             })
-                            .map_err(|_| PluginError::invalid("port 无效"))?;
+                            .map_err(|_| PluginError::invalid("port 無效"))?;
                         }
                         "username" => {
                             u.set_username(&val)
-                                .map_err(|_| PluginError::invalid("username 无效"))?;
+                                .map_err(|_| PluginError::invalid("username 無效"))?;
                         }
                         "password" => {
                             u.set_password(Some(&val))
-                                .map_err(|_| PluginError::invalid("password 无效"))?;
+                                .map_err(|_| PluginError::invalid("password 無效"))?;
                         }
-                        _ => return Err(PluginError::invalid("URL 属性无效")),
+                        _ => return Err(PluginError::invalid("URL 屬性無效")),
                     }
                 }
                 json!({"href":u.as_str(),"origin":u.origin().ascii_serialization(),"protocol":format!("{}:",u.scheme()),"username":u.username(),"password":u.password().unwrap_or(""),"hostname":u.host_str().unwrap_or(""),"host":format!("{}{}",u.host_str().unwrap_or(""),u.port().map(|p|format!(":{p}")).unwrap_or_default()),"port":u.port().map(|p|p.to_string()).unwrap_or_default(),"pathname":u.path(),"search":u.query().map(|s|format!("?{s}")).unwrap_or_default(),"hash":u.fragment().map(|s|format!("#{s}")).unwrap_or_default()})
@@ -330,7 +330,7 @@ impl Native {
                 let mut s = url::form_urlencoded::Serializer::new(String::new());
                 for pair in v["pairs"]
                     .as_array()
-                    .ok_or_else(|| PluginError::invalid("查询参数无效"))?
+                    .ok_or_else(|| PluginError::invalid("查詢參數無效"))?
                 {
                     s.append_pair(
                         pair[0].as_str().unwrap_or(""),
@@ -341,15 +341,15 @@ impl Native {
             }
             "html.parse" => {
                 if scope.is_empty() {
-                    return Err(PluginError::new("UNSUPPORTED", "HTML 解析需要活动调用"));
+                    return Err(PluginError::new("UNSUPPORTED", "HTML 解析需要活動調用"));
                 }
                 let html = string("html")?;
                 if html.len() > 8 * 1024 * 1024 || self.docs.len() >= MAX_HTML_DOCUMENTS {
-                    return Err(PluginError::invalid("HTML 资源预算超限"));
+                    return Err(PluginError::invalid("HTML 資源預算超限"));
                 }
                 let document_charge = HTML_DOCUMENT_BASE_CHARGE
                     .checked_add(html.len())
-                    .ok_or_else(|| PluginError::invalid("HTML 资源预算超限"))?;
+                    .ok_or_else(|| PluginError::invalid("HTML 資源預算超限"))?;
                 self.ensure_native_capacity(document_charge + HTML_HANDLE_CHARGE)?;
                 self.next += 1;
                 let doc = self.next;
@@ -365,17 +365,17 @@ impl Native {
             "html.node" => {
                 let handle = v["handle"]
                     .as_u64()
-                    .ok_or_else(|| PluginError::invalid("节点句柄无效"))?;
+                    .ok_or_else(|| PluginError::invalid("節點句柄無效"))?;
                 let (doc, node) = *self
                     .nodes
                     .get(&handle)
-                    .ok_or_else(|| PluginError::invalid("节点句柄已失效"))?;
+                    .ok_or_else(|| PluginError::invalid("節點句柄已失效"))?;
                 let (owner, d, _) = self
                     .docs
                     .get(&doc)
-                    .ok_or_else(|| PluginError::invalid("文档已失效"))?;
+                    .ok_or_else(|| PluginError::invalid("文檔已失效"))?;
                 if owner != scope {
-                    return Err(PluginError::invalid("节点不得跨调用使用"));
+                    return Err(PluginError::invalid("節點不得跨調用使用"));
                 }
                 let node = dom_query::NodeRef::new(node, &d.tree);
                 let mut selected = None;
@@ -401,7 +401,7 @@ impl Native {
                     "select" => {
                         let sel = string("selector")?;
                         let matcher = dom_query::Matcher::new(&sel)
-                            .map_err(|_| PluginError::invalid("CSS 选择器无效"))?;
+                            .map_err(|_| PluginError::invalid("CSS 選擇器無效"))?;
                         selected = Some(
                             dom_query::Selection::from(node)
                                 .select_matcher(&matcher)
@@ -427,7 +427,7 @@ impl Native {
                         selected = Some(node.parent().map(|n| vec![n.id]).unwrap_or_default());
                         Value::Null
                     }
-                    _ => return Err(PluginError::invalid("节点操作无效")),
+                    _ => return Err(PluginError::invalid("節點操作無效")),
                 };
                 if let Some(ids) = selected {
                     let handles = self.handles_for_nodes(doc, ids)?;
@@ -443,7 +443,7 @@ impl Native {
             _ => {
                 return Err(PluginError::new(
                     "UNSUPPORTED",
-                    format!("宿主尚未实现 {op}"),
+                    format!("宿主尚未實現 {op}"),
                 ))
             }
         };
@@ -461,7 +461,7 @@ pub(crate) fn aes_transform(
     let mode = v["mode"]
         .as_str()
         .ok_or_else(|| PluginError::invalid("AES 缺少 mode"))?;
-    let error = || PluginError::invalid("AES 参数、填充或认证标签无效");
+    let error = || PluginError::invalid("AES 參數、填充或認證標籤無效");
     if !matches!(key.len(), 16 | 24 | 32) {
         return Err(error());
     }

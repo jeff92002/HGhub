@@ -41,7 +41,7 @@ async fn resolver_owns_transforms_headers_cookies_and_subtitles() {
     let source=SOURCE.replace("allowInsecureHttp: true,","allowInsecureHttp: true,defaultHeaders:{'X-Provider':'source','X-Api-Key':'source-default-secret','Cookie':'source=default'},").replace("return {streams:[{url:\"https://media.example/movie.mp4\",format:\"progressive\"}]};",&format!(r#"return {{streams:[{{kind:"page",url:"{base}/page",headers:{{Authorization:"source-secret",Cookie:"source=secret","Proxy-Authorization":"proxy-secret","X-Auth-Token":"stream-secret"}},resolverHeaders:{{Referer:"https://source.example/","Proxy-Authorization":"never-forward"}}}}],subtitles:[{{url:"{base}/source.vtt",format:"vtt"}}]}};"#));
     let resolver = format!(
         r#"
-      export const meta={{id:"fixture.resolver",name:"虚构解析器",kind:"resolver",version:"1.0.0",protocol:1,matches:["127.0.0.1"],allowInsecureHttp:true,defaultHeaders:{{"X-Provider":"resolver"}}}};
+      export const meta={{id:"fixture.resolver",name:"虛構解析器",kind:"resolver",version:"1.0.0",protocol:1,matches:["127.0.0.1"],allowInsecureHttp:true,defaultHeaders:{{"X-Provider":"resolver"}}}};
       export default hg=>({{
         resolver:{{async resolve(params){{
           if(JSON.stringify(params.headers)!==JSON.stringify({{referer:"https://source.example/"}}))throw new Error("unexpected source headers");
@@ -129,7 +129,7 @@ async fn resolver_owns_transforms_headers_cookies_and_subtitles() {
         assert_eq!(response.status(), 502);
         assert_eq!(
             response.text().await.unwrap(),
-            "资源变换返回的 contentType 无效"
+            "資源變換返回的 contentType 無效"
         );
     }
     assert_eq!(client.get(segments[0]).send().await.unwrap().status(), 200);

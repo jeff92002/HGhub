@@ -48,7 +48,7 @@ impl Network {
         if !cookie.is_empty() {
             headers.insert(
                 "cookie",
-                HeaderValue::from_str(&cookie).map_err(|_| PluginError::invalid("Cookie 无效"))?,
+                HeaderValue::from_str(&cookie).map_err(|_| PluginError::invalid("Cookie 無效"))?,
             );
         }
         headers
@@ -68,7 +68,7 @@ impl Network {
         if let Some(until) = self.cooldown.lock().unwrap().get(host).copied() {
             let remaining = until.saturating_duration_since(Instant::now());
             if !remaining.is_zero() {
-                let mut e = PluginError::new("RATE_LIMITED", "该主机正在冷却");
+                let mut e = PluginError::new("RATE_LIMITED", "該主機正在冷卻");
                 e.retry_after_sec = Some(remaining.as_secs().max(1));
                 return Err(e);
             }
@@ -91,11 +91,11 @@ impl Network {
         // A saturated host must not occupy all plugin slots while waiting.
         let host = tokio::select! {
             _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-            value = gate.acquire_owned() => value.map_err(|_| PluginError::internal("网络队列已关闭"))?,
+            value = gate.acquire_owned() => value.map_err(|_| PluginError::internal("網絡隊列已關閉"))?,
         };
         let plugin = tokio::select! {
             _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-            value = self.gate.clone().acquire_owned() => value.map_err(|_| PluginError::internal("网络队列已关闭"))?,
+            value = self.gate.clone().acquire_owned() => value.map_err(|_| PluginError::internal("網絡隊列已關閉"))?,
         };
         Ok(Permits {
             _plugin: plugin,
@@ -174,7 +174,7 @@ impl Network {
             return Ok(None);
         }
         if hop == 5 {
-            return Err(PluginError::new("NETWORK", "重定向次数超过上限"));
+            return Err(PluginError::new("NETWORK", "重定向次數超過上限"));
         }
         let location = headers
             .get("location")
@@ -182,9 +182,9 @@ impl Network {
             .ok_or_else(|| PluginError::new("NETWORK", "重定向缺少 Location"))?;
         let next = target
             .join(location)
-            .map_err(|_| PluginError::new("NETWORK", "重定向地址无效"))?;
+            .map_err(|_| PluginError::new("NETWORK", "重定向地址無效"))?;
         if target.scheme() == "https" && next.scheme() != "https" {
-            return Err(PluginError::new("NETWORK", "禁止 HTTPS 降级"));
+            return Err(PluginError::new("NETWORK", "禁止 HTTPS 降級"));
         }
         self.target(next.as_str()).map(Some)
     }
@@ -238,10 +238,10 @@ impl Network {
         if !follow || !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
             while let Some(chunk) = tokio::select! {
                 _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-                value = response.chunk() => value.map_err(|_| PluginError::new("NETWORK", "响应读取失败"))?,
+                value = response.chunk() => value.map_err(|_| PluginError::new("NETWORK", "響應讀取失敗"))?,
             } {
                 if bytes.len() + chunk.len() > max {
-                    return Err(PluginError::new("UPSTREAM_ERROR", "响应体超过 maxBytes"));
+                    return Err(PluginError::new("UPSTREAM_ERROR", "響應體超過 maxBytes"));
                 }
                 bytes.extend_from_slice(&chunk);
             }
@@ -333,7 +333,7 @@ impl Network {
             }
             tokio::select! {
                 _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-                changed = receiver.changed() => changed.map_err(|_| PluginError::internal("网络合并请求缺少结果"))?,
+                changed = receiver.changed() => changed.map_err(|_| PluginError::internal("網絡合並請求缺少結果"))?,
             }
         }
     }

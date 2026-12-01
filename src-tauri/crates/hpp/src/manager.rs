@@ -93,7 +93,7 @@ impl PluginManager {
         let path = root.join("index.json");
         let mut index: Vec<IndexEntry> = if path.exists() {
             serde_json::from_slice(&std::fs::read(&path)?)
-                .map_err(|_| PluginError::internal("插件索引损坏，原文件已保留"))?
+                .map_err(|_| PluginError::internal("插件索引損壞，原檔案已保留"))?
         } else {
             vec![]
         };
@@ -108,7 +108,7 @@ impl PluginManager {
             atomic_write(
                 &path,
                 &serde_json::to_vec_pretty(&index)
-                    .map_err(|_| PluginError::internal("无法保存插件索引"))?,
+                    .map_err(|_| PluginError::internal("無法保存插件索引"))?,
             )?;
         }
         for mut entry in index {
@@ -126,7 +126,7 @@ impl PluginManager {
                     }
                     entry.meta = meta;
                 }
-                Ok(_) => error = Some(PluginError::invalid("插件文件与索引身份不一致")),
+                Ok(_) => error = Some(PluginError::invalid("插件檔案與索引身份不一致")),
                 Err(e) => error = Some(e),
             }
             let mut installed =
@@ -236,7 +236,7 @@ impl PluginManager {
         atomic_write(
             &self.root.join("index.json"),
             &serde_json::to_vec_pretty(&entries)
-                .map_err(|_| PluginError::internal("无法保存插件索引"))?,
+                .map_err(|_| PluginError::internal("無法保存插件索引"))?,
         )
     }
     async fn get(&self, id: &str) -> Result<Arc<tokio::sync::Mutex<Installed>>> {
@@ -245,7 +245,7 @@ impl PluginManager {
             .await
             .get(id)
             .cloned()
-            .ok_or_else(|| PluginError::new("NOT_FOUND", "插件未安装"))
+            .ok_or_else(|| PluginError::new("NOT_FOUND", "插件未安裝"))
     }
     fn settings(entry: &IndexEntry) -> Value {
         let mut v = serde_json::Map::new();
@@ -366,7 +366,7 @@ impl PluginManager {
             let array = endpoints.as_array().unwrap();
             if array.is_empty() {
                 w.stop();
-                return Err(PluginError::internal("线路列表为空"));
+                return Err(PluginError::internal("線路列表為空"));
             }
             let selected = array
                 .iter()
@@ -511,7 +511,7 @@ impl PluginManager {
         let copy = code.clone();
         let meta = tokio::task::spawn_blocking(move || runtime::inspect(&copy))
             .await
-            .map_err(|_| PluginError::internal("插件检查失败"))??;
+            .map_err(|_| PluginError::internal("插件檢查失敗"))??;
         if cancel.is_cancelled() {
             return Err(PluginError::cancelled());
         }
@@ -525,12 +525,12 @@ impl PluginManager {
         if let Some(p) = &existing {
             let p = p.lock().await;
             if expected_revision.is_some_and(|r| r != p.revision) {
-                return Err(PluginError::invalid("插件已变化，请重新检查更新"));
+                return Err(PluginError::invalid("插件已變化，請重新檢查更新"));
             }
             if model::version(&meta.version)? < model::version(&p.entry.meta.version)?
                 && !allow_downgrade
             {
-                return Err(PluginError::invalid("该版本更低；确认降级后再导入"));
+                return Err(PluginError::invalid("該版本更低；確認降級後再導入"));
             }
             settings = p.entry.settings.clone();
             endpoint = p.entry.endpoint.clone();
@@ -545,13 +545,13 @@ impl PluginManager {
                 });
             }
         } else if expected_revision.is_some() {
-            return Err(PluginError::invalid("插件已移除，请重新导入"));
+            return Err(PluginError::invalid("插件已移除，請重新導入"));
         }
         if restoring {
             let snapshot: distribution::Snapshot = serde_json::from_slice(&std::fs::read(
                 self.root.join(&meta.id).join("plugin.previous.json"),
             )?)
-            .map_err(|_| PluginError::invalid("恢复文件损坏"))?;
+            .map_err(|_| PluginError::invalid("恢復檔案損壞"))?;
             let current = settings;
             settings = snapshot.entry.settings;
             settings.extend(current);
@@ -577,7 +577,7 @@ impl PluginManager {
             atomic_write(
                 &dir.join("plugin.previous.json"),
                 &serde_json::to_vec(&previous)
-                    .map_err(|_| PluginError::internal("无法保存恢复文件"))?,
+                    .map_err(|_| PluginError::internal("無法保存恢復檔案"))?,
             )?;
         }
         // Keep stale references from reinitializing against a replaced file. Wait for the old
@@ -696,7 +696,7 @@ impl PluginManager {
         let target = self.root.join(id).canonicalize()?;
         let root = self.root.canonicalize()?;
         if target.parent() != Some(root.as_path()) {
-            return Err(PluginError::invalid("插件目录越界"));
+            return Err(PluginError::invalid("插件目錄越界"));
         }
         std::fs::remove_dir_all(target)?;
         Ok(())
@@ -719,7 +719,7 @@ impl PluginManager {
         user_auth: bool,
     ) -> Result<Transfer> {
         if request_id.is_empty() || request_id.len() > 128 {
-            return Err(PluginError::invalid("requestId 无效"));
+            return Err(PluginError::invalid("requestId 無效"));
         }
         crate::forms::validate_params(method, &params.json())?;
         let plugin = self.get(id).await?;
@@ -728,14 +728,14 @@ impl PluginManager {
             let full = p.worker.is_none();
             let w = self.initialize(&mut p, full).await?;
             if !w.methods.iter().any(|m| m == method) {
-                return Err(PluginError::new("UNSUPPORTED", "插件未实现该方法"));
+                return Err(PluginError::new("UNSUPPORTED", "插件未實現該方法"));
             }
             if matches!(
                 method,
                 "media.resolvePlayback" | "live.resolve" | "resolver.resolve"
             ) {
                 let Transfer::Object(ref mut fields) = params else {
-                    return Err(PluginError::invalid("播放参数必须是对象"));
+                    return Err(PluginError::invalid("播放參數必須是對象"));
                 };
                 fields.insert("codecs".into(), Transfer::from_json(json!(w.media.codecs)));
             }
@@ -822,7 +822,7 @@ impl PluginManager {
                 .settings
                 .iter()
                 .find(|s| s["key"] == key)
-                .ok_or_else(|| PluginError::invalid("未知设置 key"))?;
+                .ok_or_else(|| PluginError::invalid("未知設定 key"))?;
             model::validate_setting(s, &value)?;
             p.entry.settings.insert(key, value);
             self.sessions.release_plugin(id);
@@ -849,7 +849,7 @@ impl PluginManager {
         let selected = entries
             .as_array()
             .and_then(|a| a.iter().find(|e| e["id"] == endpoint_id))
-            .ok_or_else(|| PluginError::invalid("线路 ID 不存在"))?
+            .ok_or_else(|| PluginError::invalid("線路 ID 不存在"))?
             .clone();
         let _mutation = self.mutation.lock().await;
         let plugin = self.get(id).await?;

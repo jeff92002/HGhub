@@ -36,14 +36,14 @@ fn count(o: &Map<String, Value>, k: &str) -> Result<()> {
             .as_f64()
             .is_some_and(|n| n.is_finite() && n >= 0.0 && n.fract() == 0.0)
         {
-            return Err(PluginError::internal(format!("{k}: 必须为非负整数")));
+            return Err(PluginError::internal(format!("{k}: 必須為非負整數")));
         }
     }
     Ok(())
 }
 fn boolean(o: &Map<String, Value>, k: &str) -> Result<()> {
     if o.get(k).is_some_and(|v| !v.is_boolean()) {
-        return Err(PluginError::internal(format!("{k}: 必须为布尔值")));
+        return Err(PluginError::internal(format!("{k}: 必須為布爾值")));
     }
     Ok(())
 }
@@ -55,14 +55,14 @@ pub(crate) fn interaction(v: Value) -> Result<Value> {
     if let Some(v) = o.get("likedEpisodeIds") {
         let ids = v
             .as_array()
-            .ok_or_else(|| PluginError::internal("likedEpisodeIds: 必须为数组"))?;
+            .ok_or_else(|| PluginError::internal("likedEpisodeIds: 必須為數組"))?;
         for value in ids {
             let s = value
                 .as_str()
-                .ok_or_else(|| PluginError::internal("likedEpisodeIds: 必须为标识数组"))?;
+                .ok_or_else(|| PluginError::internal("likedEpisodeIds: 必須為標識數組"))?;
             if s.is_empty() || s.len() > 256 {
                 return Err(PluginError::internal(
-                    "likedEpisodeIds: 标识必须为 1–256 字节",
+                    "likedEpisodeIds: 標識必須為 1–256 字節",
                 ));
             }
         }
@@ -79,16 +79,16 @@ fn rows(
 ) -> Result<Value> {
     let a = v
         .as_array()
-        .ok_or_else(|| PluginError::internal(format!("{path}: 必须为数组")))?;
+        .ok_or_else(|| PluginError::internal(format!("{path}: 必須為數組")))?;
     if a.len() > max {
-        warnings.push(format!("{path}: 超量条目已丢弃"));
+        warnings.push(format!("{path}: 超量條目已丟棄"));
     }
     let mut out = Vec::new();
     let mut ids = std::collections::HashSet::new();
     for (i, v) in a.iter().take(max).enumerate() {
         match parse(v.clone(), warnings) {
             Ok(v) if v.get("id").is_none() || ids.insert(v["id"].to_string()) => out.push(v),
-            Ok(_) => warnings.push(format!("{path}[{i}].id: 重复条目已丢弃")),
+            Ok(_) => warnings.push(format!("{path}[{i}].id: 重複條目已丟棄")),
             Err(e) => warnings.push(format!("{path}[{i}]: {}", e.message)),
         }
     }
@@ -113,7 +113,7 @@ fn page(
         .is_some_and(|v| !v.is_null() && !v.is_string())
     {
         return Err(PluginError::internal(format!(
-            "{path}.next: 必须为字符串或 null"
+            "{path}.next: 必須為字符串或 null"
         )));
     }
     count(&o, "total")?;
@@ -154,7 +154,7 @@ fn category(v: Value, depth: usize, w: &mut Vec<String>) -> Result<Value> {
     text(&mut o, "label", 200)?;
     if let Some(v) = o.remove("children") {
         if depth >= 2 {
-            return Err(PluginError::internal("分类至多两层"));
+            return Err(PluginError::internal("分類至多兩層"));
         }
         o.insert(
             "children".into(),
@@ -188,7 +188,7 @@ fn author(v: Value, http: bool) -> Result<Value> {
 }
 fn comment(v: Value, http: bool, depth: usize, w: &mut Vec<String>) -> Result<Value> {
     if depth > 30 {
-        return Err(PluginError::internal("回复嵌套过深"));
+        return Err(PluginError::internal("回覆嵌套過深"));
     }
     let mut o = object(v)?;
     id(&o, "id")?;
@@ -262,11 +262,11 @@ pub(crate) fn validate(m: &str, v: Value, http: bool, w: &mut Vec<String>) -> Re
             for key in ["startAt", "endAt"] {
                 count(&o, key)?;
                 if !o.contains_key(key) {
-                    return Err(PluginError::internal("节目单缺少时间"));
+                    return Err(PluginError::internal("節目單缺少時間"));
                 }
             }
             if o["endAt"].as_f64() <= o["startAt"].as_f64() {
-                return Err(PluginError::internal("节目结束必须晚于开始"));
+                return Err(PluginError::internal("節目結束必須晚於開始"));
             }
             keep(&mut o, &["title", "description", "startAt", "endAt"]);
             Ok(Value::Object(o))
@@ -280,12 +280,12 @@ pub(crate) fn validate(m: &str, v: Value, http: bool, w: &mut Vec<String>) -> Re
                 o["layout"].as_str(),
                 Some("banner" | "row" | "grid" | "list")
             ) {
-                return Err(PluginError::internal("layout 无效"));
+                return Err(PluginError::internal("layout 無效"));
             }
             if o.get("imageAspect")
                 .is_some_and(|v| !matches!(v.as_str(), Some("portrait" | "landscape")))
             {
-                return Err(PluginError::internal("imageAspect 无效"));
+                return Err(PluginError::internal("imageAspect 無效"));
             }
             boolean(&o, "more")?;
             text(&mut o, "title", 200)?;
@@ -345,7 +345,7 @@ pub(crate) fn validate(m: &str, v: Value, http: bool, w: &mut Vec<String>) -> Re
         {
             Ok(Value::Null)
         }
-        _ => Err(PluginError::internal(format!("{m}: 必须无返回值"))),
+        _ => Err(PluginError::internal(format!("{m}: 必須無返回值"))),
     }
 }
 
@@ -369,7 +369,7 @@ fn article(v: Value, http: bool, detail: bool, w: &mut Vec<String>) -> Result<Va
         let tags = rows(v, 20, "tags", w, |v, _| {
             v.as_str()
                 .map(|s| Value::String(s.chars().take(30).collect()))
-                .ok_or_else(|| PluginError::internal("tag 必须为文本"))
+                .ok_or_else(|| PluginError::internal("tag 必須為文本"))
         })?;
         o.insert("tags".into(), tags);
     }
@@ -386,14 +386,14 @@ fn article(v: Value, http: bool, detail: bool, w: &mut Vec<String>) -> Result<Va
             if let Some(v) = o.get_mut(key) {
                 let s = v
                     .as_str()
-                    .ok_or_else(|| PluginError::internal(format!("{key} 必须为文本")))?;
+                    .ok_or_else(|| PluginError::internal(format!("{key} 必須為文本")))?;
                 if s.len() > 512 * 1024 {
                     let mut end = 512 * 1024;
                     while !s.is_char_boundary(end) {
                         end -= 1;
                     }
                     *v = Value::String(s[..end].to_string());
-                    w.push(format!("{key}: 正文已截断"));
+                    w.push(format!("{key}: 正文已截斷"));
                 }
             }
         }

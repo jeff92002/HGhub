@@ -9,15 +9,15 @@ pub(crate) fn hostname(raw: &str) -> Result<String> {
             .any(|c| c.is_whitespace() || c.is_control() || "/\\@?#%*".contains(c))
     {
         return Err(PluginError::invalid(
-            "必须提供完整主机名，不能包含地址、端口或通配符",
+            "必須提供完整主機名，不能包含地址、端口或通配符",
         ));
     }
     let host = url::Host::parse(raw)
-        .map_err(|_| PluginError::invalid("解析器偏好主机名无效"))?
+        .map_err(|_| PluginError::invalid("解析器偏好主機名無效"))?
         .to_string();
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     if host.is_empty() || host.len() > 253 || host.contains(':') && !host.starts_with('[') {
-        return Err(PluginError::invalid("解析器偏好主机名无效"));
+        return Err(PluginError::invalid("解析器偏好主機名無效"));
     }
     Ok(host)
 }
@@ -30,7 +30,7 @@ impl ResolverPreferences {
     pub fn open(path: PathBuf) -> Result<Self> {
         let data: BTreeMap<String, String> = if path.exists() {
             serde_json::from_slice(&std::fs::read(&path)?)
-                .map_err(|_| PluginError::internal("解析器偏好损坏；原文件已保留"))?
+                .map_err(|_| PluginError::internal("解析器偏好損壞；原檔案已保留"))?
         } else {
             BTreeMap::new()
         };

@@ -1,8 +1,8 @@
 // Synthetic test fixture only. No real content source or credentials.
 export const meta = {
-  id: "fixture.source", name: "虚构影视源", version: "1.0.0", protocol: 1,
+  id: "fixture.source", name: "虛構影視源", version: "1.0.0", protocol: 1,
   allowInsecureHttp: true,
-  settings: [{key:"label",type:"text",label:"展示名称",default:"虚构作品"}]
+  settings: [{key:"label",type:"text",label:"展示名稱",default:"虛構作品"}]
 };
 export default function(hg) {
   const shared = Promise.resolve("shared");
@@ -15,7 +15,7 @@ export default function(hg) {
     },
     search: {
       async search({query},ctx) {
-        if(query==="retry-hint") throw new hg.PluginError("RATE_LIMITED","请稍后再试",{retryable:true,retryAfterSec:3});
+        if(query==="retry-hint") throw new hg.PluginError("RATE_LIMITED","請稍後再試",{retryable:true,retryAfterSec:3});
         if(query==="shared") {
           await shared;
           await shared.then(async () => { await new Promise(r=>setTimeout(r,5)); await hg.storage.set(ctx.requestId,ctx.requestId); });
@@ -37,7 +37,7 @@ export default function(hg) {
           query=hg.codec.utf8Decode(hg.crypto.aesDecrypt(p,cipher));
         }
         if(query==="html") {
-          const doc=hg.html.parse('<main><article data-id="a"><h2>测试 标题</h2><a href="/play">播放</a></article></main>');
+          const doc=hg.html.parse('<main><article data-id="a"><h2>測試 標題</h2><a href="/play">播放</a></article></main>');
           query=doc.first("main:has(article) h2").text();
         }
         if(query==="scope") {

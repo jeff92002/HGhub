@@ -140,8 +140,8 @@ export default function Feed({media, position, active=true, preparing=false, err
   const isLandscapeVideo = vsize.w > vsize.h && vsize.h > 0;
 
   /* 借鉴 stclock1988/hghub-ios (PlayerView.swift keepPlayingThroughTransition)：
-     iOS 在横竖屏几何旋转或全屏视图层级切换期间，系统底层 AVPlayer / WebKit 视频层可能被短暂挂起暂停。
-     在过渡窗口期内分批重申 play()，确保旋转/全屏切换不中断播放。 */
+     iOS 在橫豎屏幾何旋轉或全屏視圖層級切換期間，系統底層 AVPlayer / WebKit 影片層可能被短暫掛起暫停。
+     在過渡窗口期內分批重申 play()，確保旋轉/全屏切換不中斷播放。 */
   const keepPlayingTimers = useRef<number[]>([]);
   const keepPlayingThroughTransition = useCallback(() => {
     keepPlayingTimers.current.forEach((id) => window.clearTimeout(id));
@@ -202,7 +202,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   useEffect(() => {
     if (isDesktop || preview || !active || !fs || !isLandscapeVideo) return;
     let live = true;
-    void setMobileOrientation(true).catch(() => { if (live) setHint("无法切换屏幕方向，请重试"); });
+    void setMobileOrientation(true).catch(() => { if (live) setHint("無法切換螢幕方向，請重試"); });
     return () => { live = false; void setMobileOrientation(false).catch(() => {}); };
   }, [isDesktop, preview, active, fs, isLandscapeVideo]);
 
@@ -215,7 +215,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   useEffect(()=>{videoRef.current?.rate(effRate);},[effRate,playKey]);
   useEffect(()=>{if(!panel || !active)return;return registerBackHandler(()=>{setPanel(null);return true;},10);},[panel,active]);
   useEffect(()=>{const sync=()=>setFullscreen(!!document.fullscreenElement);document.addEventListener("fullscreenchange",sync);return()=>document.removeEventListener("fullscreenchange",sync);},[]);
-  const toggleFull=()=>{const el=boxRef.current?.parentElement?.parentElement;if(document.fullscreenElement)void document.exitFullscreen();else void el?.requestFullscreen().catch(()=>toast("当前环境无法进入全屏"));};
+  const toggleFull=()=>{const el=boxRef.current?.parentElement?.parentElement;if(document.fullscreenElement)void document.exitFullscreen();else void el?.requestFullscreen().catch(()=>toast("當前環境無法進入全屏"));};
   useEffect(()=>{
     if(!active || controlsLocked)return;
     const key=(e:KeyboardEvent)=>{
@@ -233,22 +233,22 @@ export default function Feed({media, position, active=true, preparing=false, err
     };window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);
   },[active,controlsLocked,panel,time,onNext,onPrevious,fs,preview,onNextEpisode,onPreviousEpisode]);
   const showDetails = () => { if (!isDesktop && fs) { setPanel('detail'); return; } setPanel(null); if (onOpenDetail) onOpenDetail(); else setPanel("detail"); };
-  const panelContent=panel && <><header className="legacy-panel-heading"><h2>{{detail:"作品详情",episodes:"选集",comments:"评论",playback:"画质与线路",more:"更多播放选项"}[panel]}</h2><button aria-label="关闭面板" onClick={()=>setPanel(null)}><IClose size={18}/></button></header><div className="legacy-panel-body">
+  const panelContent=panel && <><header className="legacy-panel-heading"><h2>{{detail:"作品詳情",episodes:"選集",comments:"評論",playback:"畫質與線路",more:"更多播放選項"}[panel]}</h2><button aria-label="關閉面板" onClick={()=>setPanel(null)}><IClose size={18}/></button></header><div className="legacy-panel-body">
     {panel === "more" ? <div className="hg-more-menu">
       <div className="hg-more-shortcuts">
-        <button onClick={showDetails}><IList size={22}/>作品详情</button>
+        <button onClick={showDetails}><IList size={22}/>作品詳情</button>
         {onFavorite && <button onClick={onFavorite} aria-label={favorite?"取消本地收藏":"本地收藏"} aria-pressed={favorite}>{favorite ? <IHeartF size={22}/> : <IHeart size={22}/>}收藏</button>}
-        {panels.playback && <button onClick={()=>setPanel("playback")}><ISettings size={22}/>画质与线路</button>}
-        {panels.comments && <button onClick={()=>setPanel("comments")}><ICommentF size={22}/>评论</button>}
+        {panels.playback && <button onClick={()=>setPanel("playback")}><ISettings size={22}/>畫質與線路</button>}
+        {panels.comments && <button onClick={()=>setPanel("comments")}><ICommentF size={22}/>評論</button>}
       </div>
       <label>播放速度<select aria-label="播放速度" value={rate} onChange={e=>setRate(Number(e.target.value))}>{[.5,.75,1,1.25,1.5,2].map(v=><option key={v} value={v}>{v}×{v===1?" · 正常":""}</option>)}</select></label>
       <label>音量<input aria-label="音量" type="range" min="0" max="1" step=".01" value={muted?0:volume} onChange={e=>{setMuted(false);setVolume(Number(e.target.value));}}/></label>
-      <button onClick={()=>{setPanel(null);void togglePip();}}><IPip size={19}/>画中画</button>
-      <button onClick={()=>{setPanel(null);lockControls();}}><ILockF size={18}/>锁定播放控制</button>
-      <details><summary>操作说明</summary><p>{isDesktop ? "空格 播放/暂停 · ← → 快退/快进 · M 静音 · F 全屏 · E 选集" : "单击显示/隐藏控制 · 双击播放/暂停 · 横滑调整进度 · 长按临时倍速 · 双指缩放画面"}</p></details>
+      <button onClick={()=>{setPanel(null);void togglePip();}}><IPip size={19}/>畫中畫</button>
+      <button onClick={()=>{setPanel(null);lockControls();}}><ILockF size={18}/>鎖定播放控制</button>
+      <details><summary>操作説明</summary><p>{isDesktop ? "空格 播放/暫停 · ← → 快退/快進 · M 靜音 · F 全屏 · E 選集" : "單擊顯示/隱藏控制 · 雙擊播放/暫停 · 橫滑調整進度 · 長按臨時倍速 · 雙指縮放畫面"}</p></details>
       {onBack&&<button onClick={onBack}><IBack size={19}/>退出播放</button>}
     </div> : panels[panel]}
-    {panel==="playback"&&media?.playback.subtitles?.some(t=>t.format==="vtt")&&<label className="flex flex-col gap-2 mt-4">字幕<select aria-label="字幕" value={subtitle} onChange={e=>{const n=Number(e.target.value);setSubtitle(n);const v=videoRef.current?.el();if(v)Array.from(v.textTracks).forEach((t,i)=>{t.mode=i===n?"showing":"disabled";});}}><option value={-1}>字幕关闭</option>{media.playback.subtitles.filter(t=>t.format==="vtt").map((t,i)=><option key={t.url} value={i}>{t.label||t.language||`字幕 ${i+1}`}</option>)}</select></label>}
+    {panel==="playback"&&media?.playback.subtitles?.some(t=>t.format==="vtt")&&<label className="flex flex-col gap-2 mt-4">字幕<select aria-label="字幕" value={subtitle} onChange={e=>{const n=Number(e.target.value);setSubtitle(n);const v=videoRef.current?.el();if(v)Array.from(v.textTracks).forEach((t,i)=>{t.mode=i===n?"showing":"disabled";});}}><option value={-1}>字幕關閉</option>{media.playback.subtitles.filter(t=>t.format==="vtt").map((t,i)=><option key={t.url} value={i}>{t.label||t.language||`字幕 ${i+1}`}</option>)}</select></label>}
   </div></>;
   /* —— 双指捏合缩放 & 平移（Pinch-to-Zoom & Pan） —— */
   const cancelSingleGesture = () => {
@@ -407,7 +407,7 @@ export default function Feed({media, position, active=true, preparing=false, err
       setHoldSpeed(false);
       if (!cancelled && lockArmedRef.current) {
         setSpeedLock(true);
-        toast("已锁定 2.0x 倍速 · 点顶部标签解除", "info");
+        toast("已鎖定 2.0x 倍速 · 點頂部標籤解除", "info");
       }
       lockArmedRef.current = false;
       setLockArmed(false);
@@ -527,8 +527,8 @@ export default function Feed({media, position, active=true, preparing=false, err
       const v = videoRef.current?.el();
       if (document.pictureInPictureElement) await document.exitPictureInPicture();
       else if (v && document.pictureInPictureEnabled) await v.requestPictureInPicture();
-      else toast("当前环境不支持画中画", "info");
-    } catch { toast("画中画开启失败", "info"); }
+      else toast("當前環境不支持畫中畫", "info");
+    } catch { toast("畫中畫開啓失敗", "info"); }
   };
 
   const effectiveFit: "contain" | "cover" = isDesktop
@@ -540,7 +540,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   return (
     <div className="hg-swipe-viewport absolute inset-0 overflow-hidden bg-black">
       {!isDesktop && swipe.offset !== 0 && [previousPreview, nextPreview].map((item, i) => <div key={i} aria-hidden="true" className="hg-swipe-neighbor" style={{transform:'translate3d(0,' + (swipe.offset + (i ? swipe.height : -swipe.height)) + 'px,0)',transition:swipe.settling?'transform 220ms cubic-bezier(.2,.7,.2,1)':'none'}}>
-        {(item?.poster || posterUrl) && <img src={item?.poster || posterUrl} alt=""/>}<strong>{item?.title || (i ? '加载下一条…' : '上一条')}</strong>
+        {(item?.poster || posterUrl) && <img src={item?.poster || posterUrl} alt=""/>}<strong>{item?.title || (i ? '載入下一條…' : '上一條')}</strong>
       </div>)}
     <div
       style={{touchAction:!isDesktop&&!panel?'none':undefined,transform:swipe.offset ? 'translate3d(0,' + swipe.offset + 'px,0)' : undefined,transition:swipe.settling?'transform 220ms cubic-bezier(.2,.7,.2,1)':'none'}}
@@ -549,7 +549,7 @@ export default function Feed({media, position, active=true, preparing=false, err
       onPointerDown={onDown} onPointerMove={e => { if (isDesktop) wake(); else onMove(e); }}
       onPointerUp={e=>onUp(e,false)} onPointerCancel={e=>onUp(e,true)} onLostPointerCapture={e=>onUp(e,true)}>
       <div className="absolute inset-0" inert={controlsLocked}>
-      {/* 氛围背景（全屏时隐藏，避免透出封面底图） */}
+      {/* 氛圍背景（全屏時隱藏，避免透出封面底圖） */}
       {preview && !fs && (
         <div className="absolute inset-0 scale-110 blur-3xl opacity-25 pointer-events-none">
           {posterUrl && <img src={posterUrl} alt="" className="w-full h-full object-cover" />}
@@ -598,11 +598,11 @@ export default function Feed({media, position, active=true, preparing=false, err
                       onWaiting={() => { setPhase('loading'); onWaiting?.(); }}
                       onEnded={onEnded} onBuffered={setBuffered}
                       onBuffer={onBuffer}
-                      onError={() => { setErr("播放失败"); onFailure(); }}
+                      onError={() => { setErr("播放失敗"); onFailure(); }}
                     />
                   </div>
 
-                  {/* 横拖定位浮层 */}
+                  {/* 橫拖定位浮層 */}
                   {!isDesktop && scrub && (
                     <div className="absolute inset-0 z-30 flex flex-col items-center justify-center pointer-events-none" style={{ background: "rgba(0,0,0,.25)" }}>
                       <span className="text-[26px] font-bold hg-ink tabular-nums hg-ov-shadow">{fmtTime(scrub.target)}</span>
@@ -613,7 +613,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                     </div>
                   )}
 
-                  {/* 暂停 / 缓冲 / 报错恢复 */}
+                  {/* 暫停 / 緩衝 / 報錯恢復 */}
                   {paused && !err && (
                     <div className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none">
                       <button aria-label="播放" onClick={()=>videoRef.current?.play()} className="pointer-events-auto w-[66px] h-[66px] rounded-full flex items-center justify-center backdrop-blur-md"
@@ -623,32 +623,32 @@ export default function Feed({media, position, active=true, preparing=false, err
                     </div>
                   )}
                   {waiting && !err && !paused && (
-                    <div role="status" aria-label="正在加载视频" className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none"><div className="w-9 h-9 spinner" /></div>
+                    <div role="status" aria-label="正在載入影片" className="absolute inset-0 z-10 flex items-center justify-center pointer-events-none"><div className="w-9 h-9 spinner" /></div>
                   )}
                   {err && (
                     <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none">
                       <div className="rounded-xl p-5 flex flex-col items-center gap-3 text-[13px] hg-ink-2 pointer-events-auto" style={{ background: "rgba(0,0,0,.74)" }}>
-                        <span>视频暂时无法加载</span>
+                        <span>影片暫時無法載入</span>
                         <span className="text-[10.5px] hg-ink-4 max-w-[240px] text-center break-all">{error || err}</span>
                         <button className="px-4 py-1.5 rounded-full hg-chip-strong hg-link text-[12.5px] font-semibold pressable"
                           onClick={() => { setErr(""); onRetry?.(); }}>
-                          重新加载
+                          重新載入
                         </button>
                       </div>
                     </div>
                   )}
 
-                  {/* 移动端：倍速状态 / 锁定提示 */}
+                  {/* 移動端：倍速狀態 / 鎖定提示 */}
                   {!isDesktop && (!clean || holdSpeed) && (holdSpeed || speedLock || rate !== 1) && (
                     <button
                       onClick={() => {
-                        if (speedLock) { setSpeedLock(false); toast("已解除倍速锁定", "info"); }
+                        if (speedLock) { setSpeedLock(false); toast("已解除倍速鎖定", "info"); }
                         else if (rate !== 1 && !holdSpeed) setRate(1);
                       }}
                       className={`absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 px-3.5 h-8 rounded-full backdrop-blur-md text-[12px] font-bold elev-2 pressable ${speedLock ? "bg-primary text-on-primary" : "hg-chip hg-gold"}`}
                       style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 54px)" }}>
                       <IBoltF size={13} />
-                      {effRate}x {speedLock ? "已锁定 · 点按解除" : holdSpeed ? "倍速中 · 松开恢复" : "倍速"}
+                      {effRate}x {speedLock ? "已鎖定 · 點按解除" : holdSpeed ? "倍速中 · 鬆開恢復" : "倍速"}
                     </button>
                   )}
                   {!isDesktop && holdSpeed && (
@@ -656,20 +656,20 @@ export default function Feed({media, position, active=true, preparing=false, err
                       className={`absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-4 h-10 rounded-xl backdrop-blur-md elev-2 transition-all duration-200 ${lockArmed ? "bg-primary text-on-primary scale-110" : "hg-chip-strong hg-ink-2"}`}
                       style={{ top: "38%" }}>
                       <ILockF size={16} />
-                      <span className="text-[12.5px] font-bold">{lockArmed ? "松开锁定 2.0x" : "上滑到此锁定倍速"}</span>
+                      <span className="text-[12.5px] font-bold">{lockArmed ? "鬆開鎖定 2.0x" : "上滑到此鎖定倍速"}</span>
                     </div>
                   )}
 
-                  {/* 移动端：沉浸全屏控制栏（清屏 clean 模式下隐藏，单击屏幕可呼出/隐藏） */}
+                  {/* 移動端：沉浸全屏控制欄（清屏 clean 模式下隱藏，單擊螢幕可呼出/隱藏） */}
                   {!isDesktop && fs && !clean && !controlsLocked && (
                     <>
                       <div className="absolute right-4 z-40 flex items-center gap-2"
                         style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}>
-                        <button onClick={lockControls} aria-label="锁定播放控制" title="锁定播放控制" aria-pressed={false}
+                        <button onClick={lockControls} aria-label="鎖定播放控制" title="鎖定播放控制" aria-pressed={false}
                           className="hg-chip-strong w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center pressable elev-1">
                           <ILockF size={17} />
                         </button>
-                        <button aria-label="选集" onClick={()=>setPanel("episodes")} className="hg-chip-strong w-9 h-9 rounded-full flex items-center justify-center"><IList size={18}/></button>
+                        <button aria-label="選集" onClick={()=>setPanel("episodes")} className="hg-chip-strong w-9 h-9 rounded-full flex items-center justify-center"><IList size={18}/></button>
                         <button aria-label="更多" onClick={()=>setPanel("more")} className="hg-chip-strong w-9 h-9 rounded-full flex items-center justify-center"><IMore size={18}/></button>
                         <button onClick={exitFs} aria-label="退出全屏"
                           className="hg-chip-strong w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center pressable elev-1">
@@ -681,7 +681,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                           onClick={() => setZoom({ scale: 1, x: 0, y: 0, gesturing: false })}
                           className="hg-chip-strong absolute left-4 z-40 px-3 h-8 rounded-full backdrop-blur-md text-[11.5px] font-semibold flex items-center gap-1 pressable elev-1"
                           style={{ top: vpLandscape ? 14 : "calc(var(--sat, 0px) + 8px)" }}>
-                          还原缩放 ({zoom.scale.toFixed(1)}x)
+                          還原縮放 ({zoom.scale.toFixed(1)}x)
                         </button>
                       )}
                       <div className="absolute inset-x-0 z-30 px-4" style={{ bottom: vpLandscape ? 46 : "calc(var(--sab, 0px) + 52px)", height: 26 }}>
@@ -722,32 +722,32 @@ export default function Feed({media, position, active=true, preparing=false, err
                 </div>
               ) : (
                 <div className="absolute inset-0">
-                  {posterUrl && <img src={posterUrl} alt="" className="w-full h-full object-contain"/>}{!error && <div className="absolute inset-0 flex items-center justify-center text-white/60 text-xs">正在准备播放…</div>}
+                  {posterUrl && <img src={posterUrl} alt="" className="w-full h-full object-contain"/>}{!error && <div className="absolute inset-0 flex items-center justify-center text-white/60 text-xs">正在準備播放…</div>}
                   <div className="absolute inset-0" style={{ background: "rgba(0,0,0,.25)" }} />
                 </div>
               )}
 
-              {/* 取不到播放地址时播放器不会创建，错误提示要放在播放器外面，否则只会停在封面 */}
+              {/* 取不到播放地址時播放器不會創建，錯誤提示要放在播放器外面，否則只會停在封面 */}
               {isActive && !playUrl && !!error && (
                 <div className="absolute inset-0 z-30 flex items-center justify-center pointer-events-none">
                   <div className="rounded-xl p-5 flex flex-col items-center gap-3 text-[13px] hg-ink-2 pointer-events-auto" style={{ background: "rgba(0,0,0,.74)" }}>
-                    <span>视频暂时无法加载</span>
+                    <span>影片暫時無法載入</span>
                     <span className="text-[10.5px] hg-ink-4 max-w-[240px] text-center break-all">{error || err}</span>
                     <button className="px-4 py-1.5 rounded-full hg-chip-strong hg-link text-[12.5px] font-semibold pressable"
                       onClick={() => { setErr(""); setPhase('loading'); onRetry?.(); }}>
-                      重新加载
+                      重新載入
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* 渐变压暗，保证文字可读（清屏模式下不加压暗遮罩，只显示纯视频内容） */}
+              {/* 漸變壓暗，保證文字可讀（清屏模式下不加壓暗遮罩，只顯示純影片內容） */}
               {preview && !fs && !clean && (
                 <div className="absolute inset-0 pointer-events-none"
                   style={{ background: "linear-gradient(0deg, rgba(8,11,15,.86) 0, rgba(11,14,20,.18) 26%, transparent 48%)" }} />
               )}
 
-              {/* 竖屏下观看横屏视频：快捷「放大铺满 / 完整显示 / 全屏横屏」与双指缩放复位胶囊 */}
+              {/* 豎屏下觀看橫屏影片：快捷「放大鋪滿 / 完整顯示 / 全屏橫屏」與雙指縮放復位膠囊 */}
               {isActive && !fs && !clean && !isDesktop && ((!preview && isLandscapeVideo) || zoom.scale > 1.05) && (
                 <div
                   className="absolute left-1/2 -translate-x-1/2 z-20 flex items-center gap-2"
@@ -766,16 +766,16 @@ export default function Feed({media, position, active=true, preparing=false, err
                         }}
                         className="hg-chip-strong backdrop-blur-md px-3 h-7 rounded-full text-[11.5px] font-semibold flex items-center gap-1.5 pressable elev-1">
                         {zoom.scale > 1.05
-                          ? `还原缩放 (${zoom.scale.toFixed(1)}x)`
+                          ? `還原縮放 (${zoom.scale.toFixed(1)}x)`
                           : portraitFit === "contain"
-                            ? "放大铺满"
-                            : "完整适应"}
+                            ? "放大鋪滿"
+                            : "完整適應"}
                       </button>
                       <button
                         type="button"
                         onClick={enterFs}
                         className="hg-chip-strong backdrop-blur-md px-3 h-7 rounded-full text-[11.5px] font-semibold flex items-center gap-1 pressable elev-1">
-                        <IExpand size={12} />横屏全屏
+                        <IExpand size={12} />橫屏全屏
                       </button>
                     </>
                   )}
@@ -784,30 +784,30 @@ export default function Feed({media, position, active=true, preparing=false, err
                       type="button"
                       onClick={() => setZoom({ scale: 1, x: 0, y: 0, gesturing: false })}
                       className="hg-chip-strong backdrop-blur-md px-3 h-7 rounded-full text-[11.5px] font-semibold flex items-center gap-1 pressable elev-1">
-                      还原缩放 ({zoom.scale.toFixed(1)}x)
+                      還原縮放 ({zoom.scale.toFixed(1)}x)
                     </button>
                   )}
                 </div>
               )}
 
               {preview && !clean && <>
-                <header className="hg-preview-heading"><div><span className="hg-preview-selected">为你推荐</span><span className="hg-preview-source">{author}</span></div><button aria-label="搜索" onClick={()=>store.setTab("search")}><ISearch size={21}/></button></header>
+                <header className="hg-preview-heading"><div><span className="hg-preview-selected">為你推薦</span><span className="hg-preview-source">{author}</span></div><button aria-label="搜尋" onClick={()=>store.setTab("search")}><ISearch size={21}/></button></header>
                 <div className="hg-preview-actions">
-                  <button aria-label={muted?"取消静音":"静音"} onClick={()=>setMuted(v=>!v)}><span>{muted?<IVolMute size={24}/>:<IVol size={24}/>}</span><small>{muted?"静音":"声音"}</small></button>
+                  <button aria-label={muted?"取消靜音":"靜音"} onClick={()=>setMuted(v=>!v)}><span>{muted?<IVolMute size={24}/>:<IVol size={24}/>}</span><small>{muted?"靜音":"聲音"}</small></button>
                   {onFavorite&&<button onClick={onFavorite} aria-label={favorite?"取消本地收藏":"本地收藏"} aria-pressed={favorite}><span>{favorite?<IHeartF size={25}/>:<IHeart size={25}/>}</span><small>{favorite?"已收藏":"收藏"}</small></button>}
-                  <button aria-label="作品详情" onClick={showDetails}><span className="hg-info-glyph">ⓘ</span><small>详情</small></button>
+                  <button aria-label="作品詳情" onClick={showDetails}><span className="hg-info-glyph">ⓘ</span><small>詳情</small></button>
                 </div>
-                <div className="hg-preview-copy"><h1>{title}</h1><div className="hg-preview-meta"><span>{author}</span>{score!==undefined&&<strong>评分 {score.toFixed(1)}</strong>}</div><button onClick={showDetails} className="hg-preview-synopsis"><span>{description || "发现下一部值得看的故事"}</span><b>展开</b></button></div>
-                <div className="hg-preview-footer"><button className="hg-preview-watch" onClick={showDetails}><IPlayF size={17}/><span>观看完整作品{episodeCount ? ` · 共 ${episodeCount} 集` : ""}</span><IChevR size={20}/></button>
-                  <input aria-label="预览进度" type="range" min={0} max={duration||1} step=".1" disabled={!duration} value={Math.min(time,duration||1)} onChange={e=>{videoRef.current?.seek(Number(e.target.value));setTime(Number(e.target.value));}} style={{"--progress":`${barProgress*100}%`} as React.CSSProperties}/>
+                <div className="hg-preview-copy"><h1>{title}</h1><div className="hg-preview-meta"><span>{author}</span>{score!==undefined&&<strong>評分 {score.toFixed(1)}</strong>}</div><button onClick={showDetails} className="hg-preview-synopsis"><span>{description || "發現下一部值得看的故事"}</span><b>展開</b></button></div>
+                <div className="hg-preview-footer"><button className="hg-preview-watch" onClick={showDetails}><IPlayF size={17}/><span>觀看完整作品{episodeCount ? ` · 共 ${episodeCount} 集` : ""}</span><IChevR size={20}/></button>
+                  <input aria-label="預覽進度" type="range" min={0} max={duration||1} step=".1" disabled={!duration} value={Math.min(time,duration||1)} onChange={e=>{videoRef.current?.seek(Number(e.target.value));setTime(Number(e.target.value));}} style={{"--progress":`${barProgress*100}%`} as React.CSSProperties}/>
                 </div>
-                {isDesktop&&<div className="hg-preview-pager"><button aria-label="上一个" disabled={!onPrevious} onClick={()=>go(-1)}><IChevronUp size={20}/></button><button aria-label="下一个" disabled={!onNext} onClick={()=>go(1)}><IChevronDown size={20}/></button><small>{queueIndex+1} / {total}</small></div>}
+                {isDesktop&&<div className="hg-preview-pager"><button aria-label="上一個" disabled={!onPrevious} onClick={()=>go(-1)}><IChevronUp size={20}/></button><button aria-label="下一個" disabled={!onNext} onClick={()=>go(1)}><IChevronDown size={20}/></button><small>{queueIndex+1} / {total}</small></div>}
               </>}
               {!preview && !clean && !fs && !controlsLocked && (title || onBack) && <header className="hg-watch-heading"
                 onMouseDown={e=>{if(isDesktop&&e.button===0&&!(e.target as HTMLElement).closest("button,input,select,a")){e.preventDefault();const win=getCurrentWindow();void (e.detail===2?win.toggleMaximize():win.startDragging()).catch(()=>{});}}}>
                 {onBack&&<button aria-label="返回" onClick={onBack}><IBack size={22}/></button>}
                 <div className="hg-watch-title"><h1>{title}</h1><p>{episodeLabel ? `${/^第/.test(episodeLabel)?episodeLabel:`第 ${episodeLabel} 集`}${episodeCount?` / 共 ${episodeCount} 集`:""}` : author}{qualityLabel ? ` · ${qualityLabel}` : ""}</p></div>
-                {!isDesktop&&<><button aria-label={muted?"取消静音":"静音"} onClick={()=>setMuted(v=>!v)}>{muted?<IVolMute size={23}/>:<IVol size={23}/>}</button>{panels.episodes&&<button aria-label="选集" onClick={()=>setPanel("episodes")}><IList size={24}/></button>}<button aria-label="更多" onClick={()=>setPanel("more")}><IMore size={24}/></button></>}
+                {!isDesktop&&<><button aria-label={muted?"取消靜音":"靜音"} onClick={()=>setMuted(v=>!v)}>{muted?<IVolMute size={23}/>:<IVol size={23}/>}</button>{panels.episodes&&<button aria-label="選集" onClick={()=>setPanel("episodes")}><IList size={24}/></button>}<button aria-label="更多" onClick={()=>setPanel("more")}><IMore size={24}/></button></>}
                 {isDesktop&&store.watching&&<PlaybackWindowActions/>}
               </header>}
             </section>
@@ -815,7 +815,7 @@ export default function Feed({media, position, active=true, preparing=false, err
         })}
       </div>
 
-      {/* 桌面控制条 */}
+      {/* 桌面控制條 */}
       {!preview && (isDesktop || (!fs && !clean)) && (
         <PlayerControls
           paused={paused} time={time} duration={duration} buffered={buffered} rate={rate}

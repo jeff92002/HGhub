@@ -49,7 +49,7 @@ pub trait WebLoginProvider: Send + Sync {
 impl LoginRequest {
     pub(crate) fn parse(v: Value, net: &Network) -> Result<Self> {
         let request: Self =
-            serde_json::from_value(v).map_err(|_| PluginError::invalid("网页登录参数无效"))?;
+            serde_json::from_value(v).map_err(|_| PluginError::invalid("網頁登入參數無效"))?;
         let start = net.target(&request.url)?;
         if start.scheme() != "https"
             || !(1..=600).contains(&request.timeout_sec)
@@ -65,12 +65,12 @@ impl LoginRequest {
             || (request.done_when.url_prefix.is_none() && request.done_when.cookie_names.is_empty())
         {
             return Err(PluginError::invalid(
-                "网页登录需要有效的 HTTPS 地址、完成条件和超时",
+                "網頁登入需要有效的 HTTPS 地址、完成條件和超時",
             ));
         }
         if let Some(raw) = &request.done_when.url_prefix {
             if net.target(raw)?.origin() != start.origin() {
-                return Err(PluginError::invalid("完成地址须与起始页同源"));
+                return Err(PluginError::invalid("完成地址須與起始頁同源"));
             }
         }
         Ok(request)
@@ -101,7 +101,7 @@ impl LoginRequest {
     pub(crate) fn commit(&self, result: LoginCompletion, net: &Network) -> Result<String> {
         let url = net.target(&result.final_url)?;
         if !self.matches_page(&url) || !self.matches_cookies(&result.cookies) {
-            return Err(PluginError::new("AUTH_INVALID", "站点尚未满足登录完成条件"));
+            return Err(PluginError::new("AUTH_INVALID", "站點尚未滿足登入完成條件"));
         }
         net.replace_web_login(&self.url, &result.final_url, result.cookies)?;
         Ok(result.final_url)

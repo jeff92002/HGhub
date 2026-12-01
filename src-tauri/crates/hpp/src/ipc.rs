@@ -15,7 +15,7 @@ fn stream_index(p: &Value, key: &str) -> Result<usize> {
             .as_u64()
             .filter(|n| *n < 16)
             .map(|n| n as usize)
-            .ok_or_else(|| PluginError::invalid(format!("{key} 必须为 0 至 15 的整数"))),
+            .ok_or_else(|| PluginError::invalid(format!("{key} 必須為 0 至 15 的整數"))),
     }
 }
 
@@ -30,7 +30,7 @@ pub async fn dispatch(
     }
     let value = match action.as_str() {
         "host.media.configure" => json!({"changed": manager.configure_media(
-            serde_json::from_value(p.clone()).map_err(|_| PluginError::invalid("播放能力格式无效"))?
+            serde_json::from_value(p.clone()).map_err(|_| PluginError::invalid("播放能力格式無效"))?
         ).await?}),
         "proxy.get" => crate::proxy::get(),
         "proxy.set" => crate::proxy::set(text(p, "mode")?, p["url"].as_str().unwrap_or(""))
@@ -46,7 +46,7 @@ pub async fn dispatch(
         "updates.state" => json!(manager.refresh_update_state().await?),
         "updates.policy.set" => json!(manager.update_policy_set(
             serde_json::from_value(p.clone()).map_err(|_| PluginError::invalid(
-                "更新偏好必须包含 checkOnStartup 与 autoInstall 布尔值"
+                "更新偏好必須包含 checkOnStartup 與 autoInstall 布爾值"
             ))?
         )?),
         "updates.startup" => json!(manager.startup_updates(text(p, "requestId")?).await?),
@@ -60,7 +60,7 @@ pub async fn dispatch(
                 .apply_pending_updates(
                     Some(
                         serde_json::from_value(p["ids"].clone())
-                            .map_err(|_| PluginError::invalid("缺少 ids 数组"))?
+                            .map_err(|_| PluginError::invalid("缺少 ids 數組"))?
                     ),
                     text(p, "requestId")?,
                     false
@@ -82,7 +82,7 @@ pub async fn dispatch(
             let id = match p.get("pluginId") {
                 None | Some(Value::Null) => None,
                 Some(Value::String(id)) => Some(id.as_str()),
-                _ => return Err(PluginError::invalid("pluginId 必须为解析器 ID 或 null")),
+                _ => return Err(PluginError::invalid("pluginId 必須為解析器 ID 或 null")),
             };
             if let Some(id) = id {
                 if !manager.list().await.iter().any(|plugin| {
@@ -91,7 +91,7 @@ pub async fn dispatch(
                         && plugin.enabled
                         && matches!(plugin.status.as_str(), "ready" | "unloaded")
                 }) {
-                    return Err(PluginError::invalid("只能记住当前可用的解析器"));
+                    return Err(PluginError::invalid("只能記住當前可用的解析器"));
                 }
             }
             manager.resolver_preferences.set(text(p, "host")?, id)?;
@@ -105,7 +105,7 @@ pub async fn dispatch(
             manager
                 .preview_import(
                     serde_json::from_value(p["locations"].clone())
-                        .map_err(|_| PluginError::invalid("缺少 locations 数组"))?,
+                        .map_err(|_| PluginError::invalid("缺少 locations 數組"))?,
                     text(p, "requestId")?
                 )
                 .await?
@@ -115,7 +115,7 @@ pub async fn dispatch(
                 .apply_import(
                     text(p, "token")?,
                     serde_json::from_value(p["selected"].clone())
-                        .map_err(|_| PluginError::invalid("缺少 selected 数组"))?,
+                        .map_err(|_| PluginError::invalid("缺少 selected 數組"))?,
                     p["allowDowngrade"].as_bool().unwrap_or(false),
                     p["installOnly"].as_bool().unwrap_or(false),
                     text(p, "requestId")?
@@ -130,7 +130,7 @@ pub async fn dispatch(
             manager
                 .check_updates(
                     serde_json::from_value(p["ids"].clone())
-                        .map_err(|_| PluginError::invalid("缺少 ids 数组"))?,
+                        .map_err(|_| PluginError::invalid("缺少 ids 數組"))?,
                     text(p, "requestId")?
                 )
                 .await?
@@ -191,7 +191,7 @@ pub async fn dispatch(
             let method = match text(p, "target")? {
                 "auth" => "auth.getMethods",
                 "ui" => "ui.getActions",
-                _ => return Err(PluginError::invalid("未知表单目标")),
+                _ => return Err(PluginError::invalid("未知表單目標")),
             };
             manager
                 .call(
@@ -207,7 +207,7 @@ pub async fn dispatch(
             let (method, key) = match text(target, "kind")? {
                 "auth" => ("auth.submit", "methodId"),
                 "ui" => ("ui.submit", "actionId"),
-                _ => return Err(PluginError::invalid("未知表单目标")),
+                _ => return Err(PluginError::invalid("未知表單目標")),
             };
             let mut args = serde_json::Map::new();
             args.insert(key.into(), json!(text(target, "id")?));
@@ -253,7 +253,7 @@ pub async fn dispatch(
                         resolver_servers: if p.get("resolverServers").is_some() {
                             serde_json::from_value(p["resolverServers"].clone()).map_err(|_| {
                                 PluginError::invalid(
-                                    "resolverServers 必须为插件 ID 到线路 ID 的对象",
+                                    "resolverServers 必須為插件 ID 到線路 ID 的對象",
                                 )
                             })?
                         } else {
@@ -265,7 +265,7 @@ pub async fn dispatch(
                 )
                 .await?
         ),
-        "media.refresh" => json!(manager.refresh_media(text(p, "sessionId")?, p["version"].as_u64().ok_or_else(|| PluginError::invalid("缺少媒体版本"))?, text(p, "requestId")?.into()).await?),
+        "media.refresh" => json!(manager.refresh_media(text(p, "sessionId")?, p["version"].as_u64().ok_or_else(|| PluginError::invalid("缺少媒體版本"))?, text(p, "requestId")?.into()).await?),
         "media.preload" => {
             manager
                 .preload_media(

@@ -62,11 +62,11 @@ impl Transfer {
     pub fn validate(&self, max: usize) -> Result<()> {
         fn visit(v: &Transfer, depth: usize, binary: &mut usize) -> Result<()> {
             if depth > 32 {
-                return Err(PluginError::invalid("数据嵌套超过 32 层"));
+                return Err(PluginError::invalid("資料嵌套超過 32 層"));
             }
             match v {
                 Transfer::Number(v) if !v.is_finite() => {
-                    return Err(PluginError::invalid("数字必须有限"))
+                    return Err(PluginError::invalid("數字必須有限"))
                 }
                 Transfer::Bytes(v) => *binary += v.len(),
                 Transfer::Array(v) => {
@@ -86,10 +86,10 @@ impl Transfer {
         let mut binary = 0;
         visit(self, 0, &mut binary)?;
         let json_size = serde_json::to_vec(&self.json())
-            .map_err(|_| PluginError::invalid("无法传递数据"))?
+            .map_err(|_| PluginError::invalid("無法傳遞資料"))?
             .len();
         if json_size + binary > max {
-            return Err(PluginError::invalid("可传递数据超过大小上限"));
+            return Err(PluginError::invalid("可傳遞資料超過大小上限"));
         }
         Ok(())
     }

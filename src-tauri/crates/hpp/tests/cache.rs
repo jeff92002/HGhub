@@ -43,7 +43,7 @@ async fn cache_retry_stale_and_cookie_opt_out() {
     let m = PluginManager::with_mode(dir.path().into(), Some(false)).unwrap();
     let code = format!(
         r#"
-      export const meta={{id:"fixture.cache",name:"缓存测试",version:"1.0.0",protocol:1,allowInsecureHttp:true}};
+      export const meta={{id:"fixture.cache",name:"快取測試",version:"1.0.0",protocol:1,allowInsecureHttp:true}};
       export default hg=>({{
         media:{{getDetail(){{return {{id:"one",title:"one",playlists:[{{id:"main",episodes:[]}}]}};}},resolvePlayback(){{return {{streams:[{{url:"https://fixture.invalid/a.mp4",format:"progressive"}}]}};}}}},
         search:{{async search({{query}}){{const r=await hg.http.fetch({{url:"{base}/"+query,responseType:"json",credentials:query==="cookie"?"include":"omit",cache:{{ttlSec:query==="stale"?0.01:60,staleIfErrorSec:60}},retry:query==="flaky"?1:0}});return {{items:[{{id:"one",title:r.fromCache+":"+r.data.count}}]}};}}}}

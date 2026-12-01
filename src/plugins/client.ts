@@ -66,6 +66,6 @@ export async function pluginCommand<T>(action: string, params: Record<string, un
 export function openPluginLink(url: string) { return invoke<void>("open_url", { url }); }
 export function pluginError(error: unknown): string {
   if (error && typeof error === "object" && "message" in error) return String(error.message);
-  return typeof error === "string" ? error : "插件操作失败";
+  return typeof error === "string" ? error : "插件操作失敗";
 }
 export function releaseMedia(sessionId: string) { void pluginCommand("media.release", { sessionId }).then(() => window.dispatchEvent(new Event("hpp.playback.idle"))).catch(() => {}); }

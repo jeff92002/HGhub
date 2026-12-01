@@ -30,7 +30,7 @@ impl Mode {
             "system" | "auto" | "" => Ok(Self::System),
             "custom" | "manual" => Ok(Self::Custom),
             "off" | "none" | "direct" => Ok(Self::Off),
-            _ => Err("代理模式无效".into()),
+            _ => Err("代理模式無效".into()),
         }
     }
 }
@@ -107,7 +107,7 @@ impl State {
         } else {
             self.config.url.clone()
         };
-        let path = self.path.as_ref().ok_or("代理设置尚未初始化")?;
+        let path = self.path.as_ref().ok_or("代理設定尚未初始化")?;
         write_atomic(
             path,
             &json!({"mode": mode.as_str(), "url": url}).to_string(),
@@ -144,7 +144,7 @@ pub fn bind(dir: &Path) {
 }
 
 pub fn set(mode: &str, url: &str) -> Result<Value, String> {
-    let mut state = STATE.write().map_err(|_| "代理设置锁失败")?;
+    let mut state = STATE.write().map_err(|_| "代理設定鎖失敗")?;
     let previous = state.config.clone();
     state.set(mode, url)?;
     if state.config != previous { GENERATION.fetch_add(1, std::sync::atomic::Ordering::AcqRel); }
@@ -167,7 +167,7 @@ pub(crate) fn configure(
     if strict {
         return match config.mode {
             Mode::Custom => Err(
-                "严格安全模式不允许应用层代理；请使用直连或 VPN / TUN，或关闭严格安全模式".into(),
+                "嚴格安全模式不允許應用層代理；請使用直連或 VPN / TUN，或關閉嚴格安全模式".into(),
             ),
             Mode::System | Mode::Off => Ok(builder.no_proxy()),
         };
@@ -179,7 +179,7 @@ pub(crate) fn configure(
             .or_else(platform_proxy),
     };
     match explicit {
-        Some(url) => Ok(builder.no_proxy().proxy(reqwest::Proxy::all(url).map_err(|_| "代理配置无效")?)),
+        Some(url) => Ok(builder.no_proxy().proxy(reqwest::Proxy::all(url).map_err(|_| "代理設定無效")?)),
         None => Ok(builder),
     }
 }
@@ -231,10 +231,10 @@ fn platform_proxy() -> Option<String> {
 fn platform_proxy() -> Option<String> { None }
 
 pub(crate) fn connection_error(error: &reqwest::Error) -> &'static str {
-    if error.is_timeout() { "连接超时，请检查代理与网络" }
-    else if error.is_connect() { "无法连接代理或目标服务器，请检查地址、认证与网络" }
-    else if error.is_body() || error.is_decode() { "服务器响应读取失败" }
-    else { "HTTP 请求失败" }
+    if error.is_timeout() { "連接超時，請檢查代理與網絡" }
+    else if error.is_connect() { "無法連接代理或目標伺服器，請檢查地址、認證與網絡" }
+    else if error.is_body() || error.is_decode() { "伺服器響應讀取失敗" }
+    else { "HTTP 請求失敗" }
 }
 
 pub async fn probe(mode: &str, url: &str, target: &str) -> Result<Value, String> {
@@ -247,7 +247,7 @@ pub async fn probe(mode: &str, url: &str, target: &str) -> Result<Value, String>
             let addrs = crate::network_policy::resolve_target(&target, strict).await?;
             let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(std::time::Duration::from_secs(8)).resolve_to_addrs(target.host_str().unwrap(), &addrs);
-            let client = configure(builder, &config, strict)?.build().map_err(|_| "无法创建 HTTP 客户端")?;
+            let client = configure(builder, &config, strict)?.build().map_err(|_| "無法創建 HTTP 客户端")?;
             let response = client.get(target.clone()).send().await.map_err(|e| connection_error(&e))?;
             if response.status().is_redirection() && hop < 5 {
                 if let Some(location) = response.headers().get("location").and_then(|s|s.to_str().ok()) {
@@ -256,14 +256,14 @@ pub async fn probe(mode: &str, url: &str, target: &str) -> Result<Value, String>
                 }
             }
             let status = response.status().as_u16();
-            return Ok::<_,String>(json!({"ok":response.status().is_success(),"status":status,"error":if response.status().is_success(){String::new()}else{format!("已连接，服务器返回 HTTP {status}")}}));
+            return Ok::<_,String>(json!({"ok":response.status().is_success(),"status":status,"error":if response.status().is_success(){String::new()}else{format!("已連接，伺服器返回 HTTP {status}")}}));
         }
-        Err("重定向次数过多".into())
+        Err("重定向次數過多".into())
     }).await;
     let mut value = match result {
         Ok(Ok(value)) => value,
         Ok(Err(error)) => json!({"ok":false,"error":error}),
-        Err(_) => json!({"ok":false,"error":"连接测试超时（12 秒）"}),
+        Err(_) => json!({"ok":false,"error":"連接測試超時（12 秒）"}),
     };
     value["ms"] = json!(started.elapsed().as_millis() as u64);
     Ok(value)
@@ -273,7 +273,7 @@ pub async fn probe(mode: &str, url: &str, target: &str) -> Result<Value, String>
 pub fn normalize_proxy(raw: &str) -> Result<String, String> {
     let raw = raw.trim();
     if raw.is_empty() {
-        return Err("请填写代理地址（例：http://127.0.0.1:7897）".into());
+        return Err("請填寫代理地址（例：http://127.0.0.1:7897）".into());
     }
     if raw.chars().any(char::is_control) {
         return Err("代理地址含控制字符".into());
@@ -283,23 +283,23 @@ pub fn normalize_proxy(raw: &str) -> Result<String, String> {
     } else {
         format!("http://{raw}")
     };
-    let parsed = url::Url::parse(&with_scheme).map_err(|_| "代理地址格式无效".to_string())?;
+    let parsed = url::Url::parse(&with_scheme).map_err(|_| "代理地址格式無效".to_string())?;
     if !["http", "https", "socks5", "socks5h", "socks4", "socks4a"].contains(&parsed.scheme()) {
-        return Err("代理协议只支持 http / https / socks5 / socks4".into());
+        return Err("代理協議只支持 http / https / socks5 / socks4".into());
     }
     let host = parsed
         .host_str()
         .filter(|host| !host.is_empty())
-        .ok_or("代理地址缺少主机名")?;
+        .ok_or("代理地址缺少主機名")?;
     if !matches!(parsed.path(), "" | "/") || parsed.query().is_some() || parsed.fragment().is_some()
     {
-        return Err("代理地址不要带路径、参数或片段".into());
+        return Err("代理地址不要帶路徑、參數或片段".into());
     }
     if parsed.port() == Some(0) {
-        return Err("代理端口应为 1–65535".into());
+        return Err("代理端口應為 1–65535".into());
     }
     if parsed.username().is_empty() && parsed.password().is_some() {
-        return Err("代理认证缺少用户名".into());
+        return Err("代理認證缺少用戶名".into());
     }
     let host = if host.contains(':') && !host.starts_with('[') {
         format!("[{host}]")
@@ -316,7 +316,7 @@ pub fn normalize_proxy(raw: &str) -> Result<String, String> {
         .map(|port| format!(":{port}"))
         .unwrap_or_default();
     let normalized = format!("{}://{auth}{host}{port}", parsed.scheme());
-    reqwest::Proxy::all(&normalized).map_err(|_| "代理配置无效（已隐藏原始值）")?;
+    reqwest::Proxy::all(&normalized).map_err(|_| "代理設定無效（已隱藏原始值）")?;
     Ok(normalized)
 }
 
@@ -344,7 +344,7 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
     };
     if write().is_err() {
         let _ = std::fs::remove_file(&temp);
-        return Err("代理设置保存失败，已保留原设置".into());
+        return Err("代理設定保存失敗，已保留原設定".into());
     }
     Ok(())
 }
@@ -406,7 +406,7 @@ mod tests {
         assert!(origin_request.await.unwrap().starts_with("GET /cover HTTP/1.1"));
         assert_eq!(
             configure(reqwest::Client::builder(), &custom, true).err().as_deref(),
-            Some("严格安全模式不允许应用层代理；请使用直连或 VPN / TUN，或关闭严格安全模式")
+            Some("嚴格安全模式不允許應用層代理；請使用直連或 VPN / TUN，或關閉嚴格安全模式")
         );
     }
 

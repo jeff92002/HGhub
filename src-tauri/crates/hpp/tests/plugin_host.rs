@@ -38,7 +38,7 @@ async fn import_call_validate_and_restore() {
     for (query, title) in [
         ("bytes", "0001ff"),
         ("crypto", "hello"),
-        ("html", "测试 标题"),
+        ("html", "測試 標題"),
         ("scope", "owned:scope-call"),
     ] {
         let p = manager
@@ -53,7 +53,7 @@ async fn import_call_validate_and_restore() {
         assert_eq!(p["items"][0]["title"], title);
     }
     manager
-        .settings_set(&info.meta.id, "label".into(), json!("用户名称"))
+        .settings_set(&info.meta.id, "label".into(), json!("用戶名稱"))
         .await
         .unwrap();
     drop(manager);
@@ -68,7 +68,7 @@ async fn import_call_validate_and_restore() {
         )
         .await
         .unwrap();
-    assert_eq!(detail["title"], "用户名称");
+    assert_eq!(detail["title"], "用戶名稱");
 }
 #[tokio::test]
 async fn concurrent_calls_keep_scope_and_cancel_independently() {

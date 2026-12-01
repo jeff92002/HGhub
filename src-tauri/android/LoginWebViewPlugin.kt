@@ -43,7 +43,7 @@ class LoginWebViewPlugin(private val activity: Activity) : Plugin(activity) {
         val request = args.getJSONObject("request").toString()
         activity.runOnUiThread {
             if (active != null) {
-                invoke.reject("请先关闭当前网页登录窗口", "RATE_LIMITED"); return@runOnUiThread
+                invoke.reject("請先關閉當前網頁登入窗口", "RATE_LIMITED"); return@runOnUiThread
             }
             // The login Activity runs under our UID in its own process. The host retains this
             // binder so the window can close if the application process dies during login.
@@ -64,7 +64,7 @@ class LoginWebViewPlugin(private val activity: Activity) : Plugin(activity) {
                 .putExtra("session", id).putExtra("request", request).putExtra("ready", observer)
             active = session
             try { startActivityForResult(invoke, intent, "onLoginResult") }
-            catch (error: RuntimeException) { active = null; invoke.reject("无法打开登录窗口", error) }
+            catch (error: RuntimeException) { active = null; invoke.reject("無法打開登入窗口", error) }
         }
     }
 
@@ -80,7 +80,7 @@ class LoginWebViewPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Keep @ActivityCallback fun onLoginResult(invoke: Invoke, result: ActivityResult) {
-        val session = active ?: return invoke.reject("登录窗口已关闭", "CANCELLED")
+        val session = active ?: return invoke.reject("登入窗口已關閉", "CANCELLED")
         session.result = result
         complete(session)
     }
@@ -99,19 +99,19 @@ class LoginWebViewPlugin(private val activity: Activity) : Plugin(activity) {
         val snapshot = File(activity.cacheDir, "hpp-login-${session.id}.json")
         try {
             if (session.cancelled || result.resultCode == Activity.RESULT_CANCELED) {
-                invoke.reject("已关闭登录窗口", "CANCELLED")
+                invoke.reject("已關閉登入窗口", "CANCELLED")
             } else if (result.resultCode != Activity.RESULT_OK) {
-                invoke.reject("加载登录页失败", "NETWORK")
+                invoke.reject("載入登入頁失敗", "NETWORK")
             } else {
                 invoke.resolve(JSObject(snapshot.readText()))
             }
         } catch (error: Exception) {
-            invoke.reject("无法读取登录结果", error)
+            invoke.reject("無法讀取登入結果", error)
         } finally {
             snapshot.delete()
             val profile = File(activity.dataDir, "app_webview_hpp-login-${session.id}")
             kotlin.concurrent.thread(name = "login-profile-cleanup") {
-                if (!profile.deleteRecursively()) Log.w("HGhub", "网页登录目录等待下次清理")
+                if (!profile.deleteRecursively()) Log.w("HGhub", "網頁登入目錄等待下次清理")
             }
         }
     }

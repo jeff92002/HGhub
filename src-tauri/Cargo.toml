@@ -1,7 +1,7 @@
 [package]
 name = "huangguo-client"
-version = "0.0.6"
-description = "HGhub · 插件视频播放器"
+version = "0.0.7"
+description = "HGhub · 插件影片播放器"
 authors = ["HGhub"]
 license = "PolyForm-Noncommercial-1.0.0"
 edition = "2021"
@@ -35,6 +35,9 @@ futures-util = "0.3"
 tokio-util = "0.7"
 
 [target.'cfg(target_os = "windows")'.dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "system-proxy", "json"] }
+semver = "1"
+sha2 = "0.10"
 wry = "0.57"
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_System_LibraryLoader", "Win32_System_SystemServices"] }
@@ -42,6 +45,12 @@ tempfile = "3"
 
 [target.'cfg(target_os = "android")'.dependencies]
 uuid = { version = "1", features = ["v4"] }
+
+[dev-dependencies]
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "system-proxy", "json"] }
+semver = "1"
+sha2 = "0.10"
+tempfile = "3"
 
 [patch.crates-io]
 rquickjs-sys = { path = "vendor/rquickjs-sys" }

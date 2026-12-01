@@ -181,7 +181,7 @@ impl PluginManager {
             .unwrap()
             .get(id)
             .cloned()
-            .ok_or_else(|| PluginError::new("NOT_FOUND", "媒体会话已释放"))?;
+            .ok_or_else(|| PluginError::new("NOT_FOUND", "媒體會話已釋放"))?;
         // One low-priority operation globally; never queue a stale episode.
         let Ok(_gate) = self.sessions.preload_gate.try_lock() else {
             return Ok(json!({"bytes":0}));
@@ -243,7 +243,7 @@ impl PluginManager {
                         .warm_resource(&session, id, index, None, &cancel)
                         .await?;
                     let text = std::str::from_utf8(&bytes)
-                        .map_err(|_| PluginError::invalid("HLS 清单编码无效"))?;
+                        .map_err(|_| PluginError::invalid("HLS 清單編碼無效"))?;
                     let (playlists, resources) = plan(text, position);
                     queue.extend(playlists);
                     for (index, range) in resources {
@@ -297,7 +297,7 @@ impl PluginManager {
         if range.is_some() && r.transforms.get(&r.kind).is_some_and(|v| !v.is_null()) {
             return Err(PluginError::new(
                 "UNSUPPORTED",
-                "变换后的渐进流不支持有限预取",
+                "變換後的漸進流不支持有限預取",
             ));
         }
         let used = {
@@ -321,7 +321,7 @@ impl PluginManager {
                 "range",
                 range
                     .parse()
-                    .map_err(|_| PluginError::invalid("无效预取范围"))?,
+                    .map_err(|_| PluginError::invalid("無效預取範圍"))?,
             );
         }
         let response = tokio::select! {
@@ -330,11 +330,11 @@ impl PluginManager {
         };
         let status = response.status();
         if !status.is_success() {
-            return Err(PluginError::new("UPSTREAM_ERROR", "预取资源不可用"));
+            return Err(PluginError::new("UPSTREAM_ERROR", "預取資源不可用"));
         }
         // A server ignoring a progressive Range must never download the whole movie.
         if range.is_some() && status != StatusCode::PARTIAL_CONTENT {
-            return Err(PluginError::new("UNSUPPORTED", "来源不支持有限预取"));
+            return Err(PluginError::new("UNSUPPORTED", "來源不支持有限預取"));
         }
         let headers = response.headers().clone();
         if headers
@@ -343,20 +343,20 @@ impl PluginManager {
             .and_then(|v| v.parse::<usize>().ok())
             .is_some_and(|n| n > limit)
         {
-            return Err(PluginError::new("UNSUPPORTED", "预取资源超过预算"));
+            return Err(PluginError::new("UNSUPPORTED", "預取資源超過預算"));
         }
         let data = tokio::select! {
             _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-            bytes = to_bytes(response.into_body(), limit) => bytes.map_err(|_| PluginError::new("UPSTREAM_ERROR", "预取资源超过预算或读取失败"))?,
+            bytes = to_bytes(response.into_body(), limit) => bytes.map_err(|_| PluginError::new("UPSTREAM_ERROR", "預取資源超過預算或讀取失敗"))?,
         };
         let (start, total) = if status == StatusCode::PARTIAL_CONTENT {
             let (start, end, total) = headers
                 .get("content-range")
                 .and_then(|v| v.to_str().ok())
                 .and_then(content_range)
-                .ok_or_else(|| PluginError::invalid("预取范围响应无效"))?;
+                .ok_or_else(|| PluginError::invalid("預取範圍響應無效"))?;
             if end - start + 1 != data.len() as u64 {
-                return Err(PluginError::invalid("预取范围长度无效"));
+                return Err(PluginError::invalid("預取範圍長度無效"));
             }
             (start, total)
         } else {

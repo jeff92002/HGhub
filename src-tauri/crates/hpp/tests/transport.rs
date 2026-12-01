@@ -311,7 +311,7 @@ async fn srt_tracks_use_declared_format_and_isolate_failures() {
         "subtitles":[
             {"url":format!("{base}/subtitle"),"format":"srt","language":"zh","label":"中文","default":true},
             {"url":format!("{base}/subtitle"),"format":"vtt","language":"en","label":"Original"},
-            {"url":format!("{base}/bad"),"format":"srt","label":"坏字幕"}]});
+            {"url":format!("{base}/bad"),"format":"srt","label":"壞字幕"}]});
     let source = SOURCE.replace(
         "{streams:[{url:\"https://media.example/movie.mp4\",format:\"progressive\"}]}",
         &playback.to_string(),

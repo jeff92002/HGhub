@@ -71,10 +71,10 @@ async fn auth_multistep_ui_logout_and_reopen() {
     assert_eq!(next["status"], "next");
     assert_eq!(next["form"]["fields"][0]["value"], "second");
     let ok = submit(&manager, "auth", "password", json!({"account":"viewer","password":"synthetic-password","challenge":"second","email":"viewer@example.com","number":"12.5","region":"local","otp":"123456","captcha":"HGhub"})).await.unwrap();
-    assert_eq!(ok["user"]["name"], "虚构观众");
+    assert_eq!(ok["user"]["name"], "虛構觀眾");
     assert!(ok["user"].get("ignored").is_none());
     assert_eq!(
-        submit(&manager, "ui", "alias", json!({"alias":"新名称"}))
+        submit(&manager, "ui", "alias", json!({"alias":"新名稱"}))
             .await
             .unwrap()["status"],
         "next"
@@ -84,11 +84,11 @@ async fn auth_multistep_ui_logout_and_reopen() {
             &manager,
             "ui",
             "alias",
-            json!({"alias":"新名称","confirm":"yes"})
+            json!({"alias":"新名稱","confirm":"yes"})
         )
         .await
         .unwrap()["message"],
-        "虚构别名已保存：新名称"
+        "虛構別名已保存：新名稱"
     );
     drop(manager);
     let manager = Arc::new(PluginManager::open(dir.path().into()).unwrap());
@@ -244,7 +244,7 @@ async fn cancelled_form_does_not_commit_and_auth_states_stay_plugin_local() {
 #[test]
 fn form_results_are_strict_but_independent_descriptors_are_tolerated() {
     let valid = json!({"id":"good","label":"可用","form":{"fields":[{"key":"otp","type":"otp","required":true,"unknown":1}]}});
-    let invalid = json!({"id":"bad","label":"坏表单","form":{"fields":[{"key":"a","type":"text"},{"key":"a","type":"hidden","value":"challenge"}]}});
+    let invalid = json!({"id":"bad","label":"壞表單","form":{"fields":[{"key":"a","type":"text"},{"key":"a","type":"hidden","value":"challenge"}]}});
     let result = model::validate_result("ui.getActions", json!([invalid, valid]), false).unwrap();
     assert_eq!(result.as_array().unwrap().len(), 1);
     assert!(result[0]["form"]["fields"][0].get("unknown").is_none());
@@ -305,8 +305,8 @@ async fn resolver_auth_failure_identifies_the_resolver_instead_of_the_source() {
         .await
         .unwrap();
     let resolver = r#"
-      export const meta = {id:"fixture.resolver",name:"虚构解析器",version:"1.0.0",protocol:1,kind:"resolver",matches:["*"]};
-      export default hg => ({resolver:{resolve(){throw new hg.PluginError("AUTH_EXPIRED","解析器登录失效",{details:{pluginId:"fixture.forms"}});}}});
+      export const meta = {id:"fixture.resolver",name:"虛構解析器",version:"1.0.0",protocol:1,kind:"resolver",matches:["*"]};
+      export default hg => ({resolver:{resolve(){throw new hg.PluginError("AUTH_EXPIRED","解析器登入失效",{details:{pluginId:"fixture.forms"}});}}});
     "#;
     manager
         .import_code(resolver.into(), None, false)

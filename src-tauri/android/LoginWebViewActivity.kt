@@ -54,13 +54,13 @@ class LoginWebViewActivity : Activity() {
         prefix = if (conditions.isNull("urlPrefix")) null else Uri.parse(conditions.getString("urlPrefix"))
         val names = conditions.getJSONArray("cookieNames")
         required = List(names.length()) { names.getString(it) }
-        title = if (request.isNull("title")) "网页登录" else request.getString("title")
+        title = if (request.isNull("title")) "網頁登入" else request.getString("title")
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
         val bar = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
         address = TextView(this).apply { setPadding(20, 8, 8, 8); text = origin(start); maxLines = 2 }
         bar.addView(address, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(Button(this).apply { text = "关闭"; setOnClickListener { finish() } })
+        bar.addView(Button(this).apply { text = "關閉"; setOnClickListener { finish() } })
         root.addView(bar)
         web = WebView(this)
         web.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false

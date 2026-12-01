@@ -13,14 +13,14 @@ export function PlaybackWindowActions() {
   const { platform } = useStore();
   const [pinned, setPinned] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState("");
   useEffect(() => { let live = true; void appWindow().isAlwaysOnTop().then(v => { if(live) setPinned(v); }).catch(()=>{}); return()=>{live=false;}; }, []);
-  const togglePin = async () => { setPending(true); setError(""); try { await appWindow().setAlwaysOnTop(!pinned); setPinned(!pinned); } catch { setError("窗口置顶设置失败，请重试"); } finally { setPending(false); } };
+  const togglePin = async () => { setPending(true); setError(""); try { await appWindow().setAlwaysOnTop(!pinned); setPinned(!pinned); } catch { setError("窗口置頂設定失敗，請重試"); } finally { setPending(false); } };
   return <div className="win-caption-buttons hg-watch-window-actions">
     {error&&<span role="status" className="hg-window-error">{error}</span>}
-    <button aria-label={pinned?"取消窗口置顶":"窗口置顶"} aria-pressed={pinned} disabled={pending} onClick={()=>void togglePin()}><IPin size={17}/></button>
+    <button aria-label={pinned?"取消窗口置頂":"窗口置頂"} aria-pressed={pinned} disabled={pending} onClick={()=>void togglePin()}><IPin size={17}/></button>
     {platform !== "macos" && <>
     <button aria-label="最小化" onClick={() => appWindow().minimize().catch(() => {})}><IMinus size={16}/></button>
-    <button aria-label="最大化或还原" onClick={() => appWindow().toggleMaximize().catch(() => {})}><ISquare size={14}/></button>
-    <button className="win-close" aria-label="关闭窗口" onClick={() => appWindow().close().catch(() => {})}><IClose size={17}/></button></>}
+    <button aria-label="最大化或還原" onClick={() => appWindow().toggleMaximize().catch(() => {})}><ISquare size={14}/></button>
+    <button className="win-close" aria-label="關閉窗口" onClick={() => appWindow().close().catch(() => {})}><IClose size={17}/></button></>}
   </div>;
 }
 
@@ -49,24 +49,24 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
         <Logo size={24} />
         <span>HG<span className="win-wordmark-light">hub</span></span>
       </div>
-      <button className="win-caption-tool" aria-label={collapsed ? "展开侧栏" : "收起侧栏"} onClick={onToggle}>
+      <button className="win-caption-tool" aria-label={collapsed ? "展開側欄" : "收起側欄"} onClick={onToggle}>
         <ISidebar size={17} strokeWidth={1.7} />
       </button>
       <div className="win-drag-region" data-tauri-drag-region />
-      <button className="win-caption-tool" aria-label="切换外观" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
+      <button className="win-caption-tool" aria-label="切換外觀" onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
         {theme === "dark" ? <ISun size={17} strokeWidth={1.7} /> : <IMoon size={17} strokeWidth={1.7} />}
       </button>
-      <button className="win-caption-tool" aria-label="搜索" onClick={() => setTab("search")}>
+      <button className="win-caption-tool" aria-label="搜尋" onClick={() => setTab("search")}>
         <ISearch size={17} strokeWidth={1.7} />
       </button>
-      {/* macOS 用系统自带的红绿灯（titleBarStyle: Overlay），不画自绘按钮 */}
+      {/* macOS 用系統自帶的紅綠燈（titleBarStyle: Overlay），不畫自繪按鈕 */}
       {platform !== "macos" && (
         <div className="win-caption-buttons">
           <button aria-label="最小化" onClick={() => appWindow().minimize().catch(() => {})}><IMinus size={15} strokeWidth={1.5} /></button>
-          <button aria-label={maxed ? "还原" : "最大化"} onClick={() => appWindow().toggleMaximize().catch(() => {})}>
+          <button aria-label={maxed ? "還原" : "最大化"} onClick={() => appWindow().toggleMaximize().catch(() => {})}>
             {maxed ? <IRestore size={14} strokeWidth={1.5} /> : <ISquare size={14} strokeWidth={1.5} />}
           </button>
-          <button className="win-close" aria-label="关闭" onClick={() => appWindow().close().catch(() => {})}><IClose size={16} strokeWidth={1.5} /></button>
+          <button className="win-close" aria-label="關閉" onClick={() => appWindow().close().catch(() => {})}><IClose size={16} strokeWidth={1.5} /></button>
         </div>
       )}
     </header>
@@ -80,16 +80,16 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
   const railPage = top?.kind === "settings" ? "settings" : top?.kind === "plugins" ? "plugins" : null;
   const onTab = (key: Tab | "search") => !railPage && tab === key;
   const items: { key: Tab; label: string; Icon: typeof IHome; Filled: typeof IHomeF }[] = [
-    { key: "home", label: "首页", Icon: IHome, Filled: IHomeF },
-    { key: "category", label: "分类", Icon: IGrid, Filled: IGridF },
+    { key: "home", label: "首頁", Icon: IHome, Filled: IHomeF },
+    { key: "category", label: "分類", Icon: IGrid, Filled: IGridF },
   ];
   return (
-    <nav className={`win-sidebar ${collapsed ? "is-compact" : ""}`} aria-label="主导航">
+    <nav className={`win-sidebar ${collapsed ? "is-compact" : ""}`} aria-label="主導航">
       <div className="win-sidebar-inner">
         <button className={`win-search-launch ${onTab("search") ? "is-selected" : ""}`}
-          onClick={() => setTab("search")} aria-label="搜索">
+          onClick={() => setTab("search")} aria-label="搜尋">
           <ISearch size={19} strokeWidth={1.7} />
-          <span className="win-nav-copy">搜索你感兴趣的</span>
+          <span className="win-nav-copy">搜尋你感興趣的</span>
           <kbd className="win-nav-key">/</kbd>
         </button>
         <div className="win-nav-items">
@@ -111,15 +111,15 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
             aria-current={railPage === "settings" ? "page" : undefined}
             onClick={() => { if (railPage !== "settings") push({ kind: "settings" }); }}>
             <span className="win-nav-symbol"><ISettings size={21} strokeWidth={1.7} /></span>
-            <span className="win-nav-copy">设置</span>
+            <span className="win-nav-copy">設定</span>
           </button>
         </div>
         <div className="win-sidebar-bottom">
           <button aria-label="我的" className={`win-account ${onTab("profile") ? "is-selected" : ""}`} aria-current={onTab("profile") ? "page" : undefined} onClick={() => setTab("profile")}>
             <IUser size={25}/>
             <span className="win-account-copy">
-              <strong>我的片库</strong>
-              <small>收藏与观看进度</small>
+              <strong>我的片庫</strong>
+              <small>收藏與觀看進度</small>
             </span>
           </button>
           <span className="win-sidebar-version">HGhub for {platform === "macos" ? "macOS" : platform === "linux" ? "Linux" : "Windows"} {APP_VERSION}</span>

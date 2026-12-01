@@ -3,7 +3,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 const SOURCE: &str = r#"
-export const meta={id:'fixture.routing',name:'路由测试',version:'1.0.0',protocol:1};
+export const meta={id:'fixture.routing',name:'路由測試',version:'1.0.0',protocol:1};
 export default ()=>({media:{
   getDetail({id}){return {id,title:id,playlists:[{id:'main',episodes:[]}]};},
   resolvePlayback(p){return {streams:[{kind:'page',

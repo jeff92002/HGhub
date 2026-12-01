@@ -84,7 +84,7 @@ impl LogBuffer {
             .cloned()
             .collect();
         if self.dropped > 0 {
-            result.push(json!({"at":now(),"level":"warn","text":format!("日志超出速率限制，已丢弃 {} 行",self.dropped),"dropped":self.dropped}));
+            result.push(json!({"at":now(),"level":"warn","text":format!("紀錄超出速率限制，已丟棄 {} 行",self.dropped),"dropped":self.dropped}));
         }
         result
     }

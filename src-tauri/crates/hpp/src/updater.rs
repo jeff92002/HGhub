@@ -70,7 +70,7 @@ impl Updater {
         let path = root.join("updates.json");
         let data = if path.exists() {
             serde_json::from_slice(&std::fs::read(path)?)
-                .map_err(|_| PluginError::internal("插件更新记录损坏；原文件已保留"))?
+                .map_err(|_| PluginError::internal("插件更新記錄損壞；原檔案已保留"))?
         } else {
             Saved::default()
         };
@@ -165,11 +165,11 @@ impl Updater {
             .iter()
             .find(|v| v.id == id)
             .cloned()
-            .ok_or_else(|| PluginError::new("NOT_FOUND", "订阅已移除"))
+            .ok_or_else(|| PluginError::new("NOT_FOUND", "訂閲已移除"))
     }
     pub(super) fn subscription_save(&self, preview: SubscriptionPreview) -> Result<()> {
         let mut url =
-            url::Url::parse(&preview.location).map_err(|_| PluginError::invalid("订阅地址无效"))?;
+            url::Url::parse(&preview.location).map_err(|_| PluginError::invalid("訂閲地址無效"))?;
         url.set_fragment(None);
         let location = url.to_string();
         self.change(|s| {
@@ -368,7 +368,7 @@ impl PluginManager {
             let result = async {
                 let bytes = std::fs::read(self.updater.queue_path(&item.id)?)?;
                 let mut queued: Queued = serde_json::from_slice(&bytes)
-                    .map_err(|_| PluginError::invalid("暂存更新损坏，请重新检查"))?;
+                    .map_err(|_| PluginError::invalid("暫存更新損壞，請重新檢查"))?;
                 super::distribution::validate_candidate_transport(&queued.candidate)?;
                 let plugin = self.get(&item.id).await?;
                 let (version, revision, generation) = {
@@ -388,7 +388,7 @@ impl PluginManager {
                     || queued.base_hash
                         != hash(&std::fs::read(self.root.join(&item.id).join("plugin.js"))?)
                 {
-                    return Err(PluginError::invalid("插件已变化，请重新检查更新"));
+                    return Err(PluginError::invalid("插件已變化，請重新檢查更新"));
                 }
                 if queued.instance != self.updater.instance {
                     queued.candidate.revision = Some(revision);
@@ -396,10 +396,10 @@ impl PluginManager {
                 let candidate = queued.candidate;
                 let code = candidate
                     .code
-                    .ok_or_else(|| PluginError::invalid("暂存更新缺少文件"))?;
+                    .ok_or_else(|| PluginError::invalid("暫存更新缺少檔案"))?;
                 let meta = Self::inspect_document(&code).await?;
                 if meta.id != item.id || meta.version != item.version {
-                    return Err(PluginError::invalid("暂存更新身份不一致"));
+                    return Err(PluginError::invalid("暫存更新身份不一致"));
                 }
                 let origin = candidate.origin;
                 self.install_code(
@@ -475,7 +475,7 @@ mod tests {
         updater
             .subscription_save(SubscriptionPreview {
                 location: "https://list.example/index.json#fragment".into(),
-                name: "虚构列表".into(),
+                name: "虛構列表".into(),
                 description: "test".into(),
             })
             .unwrap();
@@ -488,7 +488,7 @@ mod tests {
             state.subscriptions[0].location,
             "https://list.example/index.json"
         );
-        assert_eq!(state.subscriptions[0].name, "虚构列表");
+        assert_eq!(state.subscriptions[0].name, "虛構列表");
         // A wall-clock rollback must not bypass a persisted automatic cooldown.
         assert!(!updater
             .reserve(

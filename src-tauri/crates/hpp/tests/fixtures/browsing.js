@@ -8,7 +8,7 @@ export default function(hg) {
     if (!args.cursor) return { items: items(prefix, 0, 18), next: "opaque:second" };
     if (args.cursor === "opaque:second") {
       const failKey = "failed:" + method + ":" + prefix;
-      if (!await hg.storage.get(failKey)) { await hg.storage.set(failKey, true); throw new hg.PluginError("NETWORK", "虚构下一页失败"); }
+      if (!await hg.storage.get(failKey)) { await hg.storage.set(failKey, true); throw new hg.PluginError("NETWORK", "虛構下一頁失敗"); }
       return { items: [...items(prefix, 17, 1), ...items(prefix, 18, 4)], next: "opaque:third" };
     }
     return { items: [...items(prefix, 21, 1), ...items(prefix, 22, 1)], next: "opaque:third" };
@@ -17,21 +17,21 @@ export default function(hg) {
     home: {
       async getSections(args) {
         await remember("home.getSections", args);
-        if (args.cursor) return { items: [{ id: "more", title: "分页更多分区", layout: "grid", items: items("更多", 0, 1) }], next: null };
-        if (await hg.storage.get("failHome")) throw new hg.PluginError("NETWORK", "虚构推荐刷新失败");
-        return { items: [{ id: "recommended", title: "分页推荐", layout: "grid", items: items("推荐", 0, 18), more: true }, { id: "latest", title: "分页更新", layout: "row", items: items("更新", 0, 1) }], next: "home:next" };
+        if (args.cursor) return { items: [{ id: "more", title: "分頁更多分區", layout: "grid", items: items("更多", 0, 1) }], next: null };
+        if (await hg.storage.get("failHome")) throw new hg.PluginError("NETWORK", "虛構推薦刷新失敗");
+        return { items: [{ id: "recommended", title: "分頁推薦", layout: "grid", items: items("推薦", 0, 18), more: true }, { id: "latest", title: "分頁更新", layout: "row", items: items("更新", 0, 1) }], next: "home:next" };
       },
-      listSection(args) { return page("home.listSection", args, "分区"); },
+      listSection(args) { return page("home.listSection", args, "分區"); },
     },
     catalog: {
-      async getCategories() { await remember("catalog.getCategories", {}); return [{ id: "short", label: "分页短剧", filters: [{ id: "year", label: "年份", options: [{ id: "2026", label: "2026" }] }], sorts: [{ id: "slow", label: "慢速排序" }, { id: "fast", label: "快速排序" }] }]; },
-      async list(args) { if (args.sort === "slow") await new Promise(resolve => setTimeout(resolve, 600)); return page("catalog.list", args, "分类" + (args.sort || "默认") + (args.filters?.year?.[0] || "")); },
+      async getCategories() { await remember("catalog.getCategories", {}); return [{ id: "short", label: "分頁短劇", filters: [{ id: "year", label: "年份", options: [{ id: "2026", label: "2026" }] }], sorts: [{ id: "slow", label: "慢速排序" }, { id: "fast", label: "快速排序" }] }]; },
+      async list(args) { if (args.sort === "slow") await new Promise(resolve => setTimeout(resolve, 600)); return page("catalog.list", args, "分類" + (args.sort || "預設") + (args.filters?.year?.[0] || "")); },
     },
     search: {
       async search(args) {
         if (args.query === "slow") await new Promise(resolve => setTimeout(resolve, 600));
-        if (args.query === "partial" && meta.id.endsWith("-b")) throw new hg.PluginError("NETWORK", "虚构单源搜索失败");
-        return page("search.search", args, "搜索" + args.query);
+        if (args.query === "partial" && meta.id.endsWith("-b")) throw new hg.PluginError("NETWORK", "虛構單源搜尋失敗");
+        return page("search.search", args, "搜尋" + args.query);
       },
     },
     media: {

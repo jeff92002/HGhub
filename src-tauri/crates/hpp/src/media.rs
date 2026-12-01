@@ -187,7 +187,7 @@ impl Resources {
             return Ok(*index);
         }
         if self.all.len() >= MAX_SESSION_RESOURCES {
-            return Err(PluginError::invalid("媒体会话资源数量超限"));
+            return Err(PluginError::invalid("媒體會話資源數量超限"));
         }
         let context = Arc::as_ptr(&resource.context) as usize;
         let context_bytes = if self.contexts.contains(&context) {
@@ -207,7 +207,7 @@ impl Resources {
             .saturating_add(context_bytes)
             .saturating_add(entry_bytes);
         if metadata_bytes > MAX_SESSION_METADATA {
-            return Err(PluginError::invalid("媒体会话资源描述超过内存预算"));
+            return Err(PluginError::invalid("媒體會話資源描述超過內存預算"));
         }
         let index = self.all.len();
         self.all.push(resource.clone());
@@ -276,7 +276,7 @@ impl MediaSessions {
         let all = self.sessions.lock().unwrap();
         let session = all
             .get(id)
-            .ok_or_else(|| PluginError::new("NOT_FOUND", "媒体会话已释放"))?;
+            .ok_or_else(|| PluginError::new("NOT_FOUND", "媒體會話已釋放"))?;
         if version.is_none_or(|v| v == session.version) {
             session.playback.store(playing, Ordering::Release);
         }
@@ -497,7 +497,7 @@ mod tests {
 
 fn origin(raw: &str) -> Result<String> {
     Ok(url::Url::parse(raw)
-        .map_err(|_| PluginError::invalid("媒体 URL 无效"))?
+        .map_err(|_| PluginError::invalid("媒體 URL 無效"))?
         .origin()
         .ascii_serialization())
 }
@@ -530,15 +530,15 @@ fn resource(
 ) -> Result<Resource> {
     let url = stream["url"]
         .as_str()
-        .ok_or_else(|| PluginError::invalid("资源缺少 URL"))?
+        .ok_or_else(|| PluginError::invalid("資源缺少 URL"))?
         .to_string();
     let subtitle_format = if kind == "subtitle" {
         let format = stream
             .get("format")
             .and_then(Value::as_str)
-            .ok_or_else(|| PluginError::invalid("字幕资源格式无效"))?;
+            .ok_or_else(|| PluginError::invalid("字幕資源格式無效"))?;
         if !matches!(format, "vtt" | "srt" | "ass") {
-            return Err(PluginError::invalid("字幕资源格式无效"));
+            return Err(PluginError::invalid("字幕資源格式無效"));
         }
         Some(format.into())
     } else {
@@ -586,7 +586,7 @@ impl PluginManager {
         assets: Vec<Value>,
     ) -> Result<Value> {
         if assets.len() > 200 {
-            return Err(PluginError::invalid("图片批次过大"));
+            return Err(PluginError::invalid("圖片批次過大"));
         }
         let base = MediaSessions::start(self).await?;
         let meta = self.meta(plugin_id).await?;
@@ -628,7 +628,7 @@ impl PluginManager {
         }
         let mut all = self.sessions.sessions.lock().unwrap();
         if all.len() >= 64 {
-            return Err(PluginError::new("RATE_LIMITED", "媒体会话数量超限"));
+            return Err(PluginError::new("RATE_LIMITED", "媒體會話數量超限"));
         }
         all.insert(id.clone(), session);
         Ok(json!({"sessionId":id,"urls":urls}))
@@ -756,7 +756,7 @@ impl PluginManager {
         let mut selected = playback["streams"]
             .get(selection.stream_index)
             .cloned()
-            .ok_or_else(|| PluginError::invalid("播放流序号不存在"))?;
+            .ok_or_else(|| PluginError::invalid("播放流序號不存在"))?;
         let mut provider = plugin_id.to_string();
         let mut choices = json!({"source": {
             "pluginId": plugin_id, "servers": playback["servers"].as_array().cloned().unwrap_or_default(),
@@ -822,9 +822,9 @@ impl PluginManager {
                 let mut e = PluginError::new(
                     "INTERACTION_REQUIRED",
                     if matching.is_empty() {
-                        "该来源需要安装或手动选择解析器"
+                        "該來源需要安裝或手動選擇解析器"
                     } else {
-                        "请选择匹配的解析器"
+                        "請選擇匹配的解析器"
                     },
                 );
                 e.details = Some(
@@ -862,7 +862,7 @@ impl PluginManager {
             selected = resolved["streams"]
                 .get(selection.resolver_stream_index)
                 .cloned()
-                .ok_or_else(|| PluginError::internal("解析器没有可播放流"))?;
+                .ok_or_else(|| PluginError::internal("解析器沒有可播放流"))?;
             choices["resolver"] = json!({"pluginId":provider,"name":resolver.meta.name,
                 "servers":resolved["servers"].as_array().cloned().unwrap_or_default(),
                 "streams":stream_choices(&resolved),"streamIndex":selection.resolver_stream_index,
@@ -892,13 +892,13 @@ impl PluginManager {
         }
         if selected["kind"] == "external" {
             choices["external"] = json!({"url":selected["url"],"app":selected["external"]["app"],"mime":selected["external"]["mime"],"expiresAt":playback["expiresAt"]});
-            let mut e = PluginError::new("INTERACTION_REQUIRED", "该流需要在外部应用中打开");
+            let mut e = PluginError::new("INTERACTION_REQUIRED", "該流需要在外部應用中打開");
             e.playback_choices = Some(choices);
             return Err(e);
         }
         let format = selected["format"].as_str().unwrap_or("").to_string();
         if !matches!(format.as_str(), "hls" | "progressive") {
-            let mut e = PluginError::new("UNSUPPORTED", "当前播放器尚不支持该媒体格式");
+            let mut e = PluginError::new("UNSUPPORTED", "當前播放器尚不支持該媒體格式");
             e.playback_choices = Some(choices);
             return Err(e);
         }
@@ -909,7 +909,7 @@ impl PluginManager {
         {
             return Err(PluginError::new(
                 "UNSUPPORTED",
-                "不支持对完整普通视频执行字节变换",
+                "不支持對完整普通影片執行字節變換",
             ));
         }
         if let Some(server) = choices["source"]["serverId"].as_str() {
@@ -985,7 +985,7 @@ impl PluginManager {
         if replacement.is_none() && all.len() >= 64 {
             return Err(PluginError::new(
                 "RATE_LIMITED",
-                "媒体会话数量超限，请关闭闲置播放",
+                "媒體會話數量超限，請關閉閒置播放",
             ));
         }
         if let Some((_, old)) = &replacement {
@@ -1052,11 +1052,11 @@ async fn serve_resource(
             .unwrap()
             .get(&id)
             .cloned()
-            .ok_or_else(|| PluginError::new("NOT_FOUND", "媒体会话已释放"))?;
+            .ok_or_else(|| PluginError::new("NOT_FOUND", "媒體會話已釋放"))?;
         if session.cancel.is_cancelled() {
             return Err(PluginError::cancelled());
         }
-        let version = query.get("v").map(|v| v.parse::<u64>()).transpose().map_err(|_| PluginError::invalid("媒体版本无效"))?.unwrap_or(0);
+        let version = query.get("v").map(|v| v.parse::<u64>()).transpose().map_err(|_| PluginError::invalid("媒體版本無效"))?.unwrap_or(0);
         if version != session.version { return Err(PluginError::cancelled()); }
         let pending = manager.sessions.refreshing.lock().unwrap().get(&id).map(|task| task.subscribe());
         if let Some(mut pending) = pending {
@@ -1067,7 +1067,7 @@ async fn serve_resource(
                 }
                 tokio::select! {
                     _ = session.cancel.cancelled() => return Err(PluginError::cancelled()),
-                    changed = pending.changed() => changed.map_err(|_| PluginError::internal("媒体刷新缺少结果"))?,
+                    changed = pending.changed() => changed.map_err(|_| PluginError::internal("媒體刷新缺少結果"))?,
                 }
             }
         }
@@ -1079,7 +1079,7 @@ async fn serve_resource(
         if session.expires_at.is_some_and(|t| t <= now()) {
             return Err(PluginError::new(
                 "AUTH_EXPIRED",
-                "播放地址已过期，请刷新播放",
+                "播放地址已過期，請刷新播放",
             ));
         }
         let resource = session
@@ -1088,7 +1088,7 @@ async fn serve_resource(
             .unwrap()
             .get(index)
             .cloned()
-            .ok_or_else(|| PluginError::new("NOT_FOUND", "媒体资源不存在"))?;
+            .ok_or_else(|| PluginError::new("NOT_FOUND", "媒體資源不存在"))?;
         let (gate, foreground) = if resource.kind == "image" {
             (&*IMAGE_TRANSFERS, None)
         } else {
@@ -1220,12 +1220,12 @@ async fn proxy_upstream(
     let mut upstream = upstream;
     let mut data = vec![];
     loop {
-        let chunk = tokio::select! {_=session.cancel.cancelled()=>return Err(PluginError::cancelled()),v=tokio::time::timeout(Duration::from_secs(20),upstream.chunk())=>v.map_err(|_|PluginError::timeout())?.map_err(|_|PluginError::new("NETWORK","媒体读取失败"))?};
+        let chunk = tokio::select! {_=session.cancel.cancelled()=>return Err(PluginError::cancelled()),v=tokio::time::timeout(Duration::from_secs(20),upstream.chunk())=>v.map_err(|_|PluginError::timeout())?.map_err(|_|PluginError::new("NETWORK","媒體讀取失敗"))?};
         let Some(chunk) = chunk else {
             break;
         };
         if data.len() + chunk.len() > buffer_limit {
-            return Err(PluginError::invalid("媒体资源超过缓冲预算"));
+            return Err(PluginError::invalid("媒體資源超過緩衝預算"));
         }
         data.extend_from_slice(&chunk);
     }
@@ -1240,7 +1240,7 @@ async fn proxy_upstream(
                 let b64 = |key: &str| {
                     base64::engine::general_purpose::STANDARD
                         .decode(t[key].as_str().unwrap_or(""))
-                        .map_err(|_| PluginError::invalid("AES 资源参数需要 Base64"))
+                        .map_err(|_| PluginError::invalid("AES 資源參數需要 Base64"))
                 };
                 data = crate::native::aes_transform(
                     &json!({"mode":"cbc","padding":t["padding"].as_str().unwrap_or("pkcs7")}),
@@ -1277,38 +1277,38 @@ async fn proxy_upstream(
                 let result = tokio::select! {_=session.cancel.cancelled()=>return Err(PluginError::cancelled()),v=call=>v?};
                 if let Some(v) = result.json()["contentType"].as_str() {
                     if !v.is_ascii() {
-                        return Err(PluginError::invalid("资源变换返回的 contentType 无效"));
+                        return Err(PluginError::invalid("資源變換返回的 contentType 無效"));
                     }
                     content_type = HeaderValue::from_str(v)
-                        .map_err(|_| PluginError::invalid("资源变换返回的 contentType 无效"))?;
+                        .map_err(|_| PluginError::invalid("資源變換返回的 contentType 無效"))?;
                 }
                 data = result
                     .field("data")
-                    .ok_or_else(|| PluginError::internal("变换缺少 data"))?
+                    .ok_or_else(|| PluginError::internal("變換缺少 data"))?
                     .bytes()?;
             }
-            _ => return Err(PluginError::new("UNSUPPORTED", "未知资源变换")),
+            _ => return Err(PluginError::new("UNSUPPORTED", "未知資源變換")),
         }
     }
     if r.kind == "playlist" {
         let text = std::str::from_utf8(&data)
-            .map_err(|_| PluginError::new("UPSTREAM_CHANGED", "HLS 清单不是 UTF-8"))?;
+            .map_err(|_| PluginError::new("UPSTREAM_CHANGED", "HLS 清單不是 UTF-8"))?;
         if !text.trim_start_matches('\u{feff}').starts_with("#EXTM3U") {
-            return Err(PluginError::new("UPSTREAM_CHANGED", "响应不是 HLS 清单"));
+            return Err(PluginError::new("UPSTREAM_CHANGED", "響應不是 HLS 清單"));
         }
         if r.transforms.as_object().is_some_and(|t| !t.is_empty())
             && (text.contains("#EXT-X-BYTERANGE") || text.contains("BYTERANGE="))
         {
             return Err(PluginError::new(
                 "UNSUPPORTED",
-                "当前版本尚不支持带字节变换的 HLS BYTERANGE",
+                "當前版本尚不支持帶字節變換的 HLS BYTERANGE",
             ));
         }
         let base = manager.sessions.base.get().unwrap();
         data = rewrite_hls(text, &session.cancel, |raw, kind| {
             let url = final_url
                 .join(raw)
-                .map_err(|_| PluginError::invalid("HLS 子资源 URL 无效"))?;
+                .map_err(|_| PluginError::invalid("HLS 子資源 URL 無效"))?;
             network.target(url.as_str())?;
             let index = session.register(Resource {
                 url: url.to_string(),
@@ -1367,7 +1367,7 @@ fn bounded_response(
                 .status(416)
                 .header("content-range", format!("bytes */{size}"))
                 .body(Body::empty())
-                .map_err(|_| PluginError::internal("媒体响应构建失败"));
+                .map_err(|_| PluginError::internal("媒體響應構建失敗"));
         };
         response = response.header("content-range", format!("bytes {s}-{e}/{size}"));
         (s, e + 1, StatusCode::PARTIAL_CONTENT)
@@ -1382,7 +1382,7 @@ fn bounded_response(
         } else {
             Body::from(data[start..end].to_vec())
         })
-        .map_err(|_| PluginError::internal("媒体响应构建失败"))
+        .map_err(|_| PluginError::internal("媒體響應構建失敗"))
 }
 fn rewrite_hls(
     text: &str,
@@ -1403,13 +1403,13 @@ fn rewrite_hls(
                 }
                 references = references.saturating_add(1);
                 if references > MAX_HLS_URI_REFERENCES {
-                    return Err(PluginError::invalid("HLS 清单 URI 引用数量超限"));
+                    return Err(PluginError::invalid("HLS 清單 URI 引用數量超限"));
                 }
             }
         } else if !trimmed.is_empty() {
             references = references.saturating_add(1);
             if references > MAX_HLS_URI_REFERENCES {
-                return Err(PluginError::invalid("HLS 清单 URI 引用数量超限"));
+                return Err(PluginError::invalid("HLS 清單 URI 引用數量超限"));
             }
         }
     }

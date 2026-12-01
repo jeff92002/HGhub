@@ -1,3 +1,4 @@
+mod app_update;
 mod commands;
 mod logging;
 #[cfg(target_os = "macos")]
@@ -77,6 +78,7 @@ pub fn run() {
             plugins::pick_plugin_files,
             plugins::pick_plugin_directory,
             commands::app_boot,
+            app_update::install_app_update,
             commands::security_set,
             commands::set_orientation,
             commands::debug_log,

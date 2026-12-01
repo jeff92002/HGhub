@@ -22,7 +22,7 @@ async fn startup_check_queues_by_policy_defers_during_playback_and_installs_when
         &update,
         plugin(
             "fixture.automatic",
-            "自动更新虚构源",
+            "自動更新虛構源",
             "1.1.0",
             &update,
         ),
@@ -31,7 +31,7 @@ async fn startup_check_queues_by_policy_defers_during_playback_and_installs_when
     let manager = Arc::new(PluginManager::with_mode(root.path().into(), Some(false)).unwrap());
     let original = plugin(
         "fixture.automatic",
-        "自动更新虚构源",
+        "自動更新虛構源",
         "1.0.0",
         &update,
     );
@@ -99,7 +99,7 @@ async fn startup_check_queues_by_policy_defers_during_playback_and_installs_when
         &update,
         plugin(
             "fixture.automatic",
-            "自动更新虚构源",
+            "自動更新虛構源",
             "1.2.0",
             &update,
         ),
@@ -122,13 +122,13 @@ async fn startup_policy_off_skips_network_and_automatic_install_off_keeps_update
     let update = dir.path().join("update.js");
     let update = update.to_string_lossy().into_owned();
     let manager = Arc::new(PluginManager::with_mode(dir.path().into(), Some(false)).unwrap());
-    let original = plugin("fixture.off", "关闭的虚构更新", "1.0.0", &update);
+    let original = plugin("fixture.off", "關閉的虛構更新", "1.0.0", &update);
     manager.import_code(original, None, false).await.unwrap();
     let state = manager.startup_updates("disabled-startup").await.unwrap();
     assert!(state.items.is_empty());
     std::fs::write(
         &update,
-        plugin("fixture.off", "关闭的虚构更新", "1.1.0", &update),
+        plugin("fixture.off", "關閉的虛構更新", "1.1.0", &update),
     )
     .unwrap();
     manager
@@ -206,7 +206,7 @@ async fn remove_and_reimport_revoke_downloaded_update_state() {
         .as_ref()
         .unwrap()
         .message
-        .contains("重新检查"));
+        .contains("重新檢查"));
     assert!(!queue.exists());
     assert_eq!(manager.list().await[0].meta.version, "1.0.0");
 

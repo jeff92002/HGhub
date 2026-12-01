@@ -92,7 +92,7 @@ export const IPhone = S(<><rect x="6" y="2.5" width="12" height="19" rx="2.6" />
 export const IMouse = S(<><rect x="6.5" y="3" width="11" height="18" rx="5.5" /><path d="M12 7v3.5" /></>);
 
 export const CAT_ICONS: Record<string, ReturnType<typeof S>> = {
-  短剧: IClapper, 漫剧: IStarsF, 游戏: IGamepad, 音乐: IHeadphones, 美食: IBowl, 旅行: ICompass, 萌宠: IPawF, 科技: ICpu,
+  短劇: IClapper, 漫劇: IStarsF, 遊戲: IGamepad, 音樂: IHeadphones, 美食: IBowl, 旅行: ICompass, 萌寵: IPawF, 科技: ICpu,
 };
 
 export function Logo({ size = 28, className = "" }: { size?: number; className?: string }) {

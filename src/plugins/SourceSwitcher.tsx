@@ -109,22 +109,22 @@ export default function SourceSwitcher({ plugin, detail, previousEpisode, getPos
   }
   candidates.sort((a, b) => sourceScore(detail, b.item) - sourceScore(detail, a.item));
   return <div className="hpp-source-overlay"><div ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="hpp-source-title" className="hpp-page hpp-source-dialog">
-    <header className="hpp-header"><h2 id="hpp-source-title">换源 · {detail.title}</h2><div className="hpp-header-tools"><button disabled={commitLock.current} onClick={onClose}>取消换源</button></div></header>
+    <header className="hpp-header"><h2 id="hpp-source-title">換源 · {detail.title}</h2><div className="hpp-header-tools"><button disabled={commitLock.current} onClick={onClose}>取消換源</button></div></header>
     <div className="hpp-scroll"><div className="hpp-content"><Notice error={error}/>
-      {!chosen ? <><p className="hpp-muted">确认其他来源后保留原来源的收藏和进度。</p>
-        {!available.length && <p>没有其他可用数据源，请先导入并启用数据源。</p>}
-        <div className="hpp-source-candidates">{candidates.map(hit => <button key={JSON.stringify([hit.pluginId, hit.item.id])} onClick={() => void choose(hit)}><strong>{hit.item.title}</strong><span>{available.find(p => p.meta.id === hit.pluginId)?.meta.name} · {[hit.item.year, hit.item.type].filter(Boolean).join(" · ")}</span><small>{!metadataCompatible(detail, hit.item) ? "年份或类型不同，请确认作品" : sourceScore(detail, hit.item) >= 1000 ? "标题一致" : "相似候选，请确认作品"}{linked.some(e => e.pluginId === hit.pluginId && e.mediaId === hit.item.id) ? " · 已关联" : ""}</small></button>)}</div>
-        {searchable.map(p => <section key={p.meta.id}><Notice error={errors[p.meta.id] || ""}/>{loading[p.meta.id] && <p>正在搜索 {p.meta.name}…</p>}{errors[p.meta.id] && <button onClick={() => void search(p, searchEpoch.current)}>重试换源搜索 · {p.meta.name}</button>}{pages[p.meta.id]?.next && <button disabled={loading[p.meta.id]} onClick={() => void search(p, searchEpoch.current, pages[p.meta.id].next!)}>更多换源候选 · {p.meta.name}</button>}</section>)}
-        {!candidates.length && !Object.values(loading).some(Boolean) && <p>未找到候选，可重试其他来源或先在搜索页查找。</p>}</>
-        : <><button disabled={busy} onClick={() => { targetEpoch.current++; setChosen(null); setTarget(null); setError(""); }}>返回候选来源</button>
+      {!chosen ? <><p className="hpp-muted">確認其他來源後保留原來源的收藏和進度。</p>
+        {!available.length && <p>沒有其他可用資料源，請先導入並啓用資料源。</p>}
+        <div className="hpp-source-candidates">{candidates.map(hit => <button key={JSON.stringify([hit.pluginId, hit.item.id])} onClick={() => void choose(hit)}><strong>{hit.item.title}</strong><span>{available.find(p => p.meta.id === hit.pluginId)?.meta.name} · {[hit.item.year, hit.item.type].filter(Boolean).join(" · ")}</span><small>{!metadataCompatible(detail, hit.item) ? "年份或類型不同，請確認作品" : sourceScore(detail, hit.item) >= 1000 ? "標題一致" : "相似候選，請確認作品"}{linked.some(e => e.pluginId === hit.pluginId && e.mediaId === hit.item.id) ? " · 已關聯" : ""}</small></button>)}</div>
+        {searchable.map(p => <section key={p.meta.id}><Notice error={errors[p.meta.id] || ""}/>{loading[p.meta.id] && <p>正在搜尋 {p.meta.name}…</p>}{errors[p.meta.id] && <button onClick={() => void search(p, searchEpoch.current)}>重試換源搜尋 · {p.meta.name}</button>}{pages[p.meta.id]?.next && <button disabled={loading[p.meta.id]} onClick={() => void search(p, searchEpoch.current, pages[p.meta.id].next!)}>更多換源候選 · {p.meta.name}</button>}</section>)}
+        {!candidates.length && !Object.values(loading).some(Boolean) && <p>未找到候選，可重試其他來源或先在搜尋頁查找。</p>}</>
+        : <><button disabled={busy} onClick={() => { targetEpoch.current++; setChosen(null); setTarget(null); setError(""); }}>返回候選來源</button>
           <h3>{available.find(p => p.meta.id === chosen.pluginId)?.meta.name} · {target?.title || chosen.item.title}</h3>
-          {busy && !target && <p>正在读取候选详情…</p>}
-          {!target && !busy && <button onClick={() => void choose(chosen)}>重试候选详情</button>}
-          {target && <><p className="hpp-muted">{matchedSourceEpisode(previousEpisode, target) ? "已按明确季集编号定位候选，请确认。" : "无法唯一对齐季集编号，请选择分集；也可先打开新来源详情。"}</p>
-            <label className="hpp-source-episode">新来源分集<select aria-label="新来源分集" disabled={busy} value={episodeKey} onChange={e => setEpisodeKey(e.target.value)}><option value="">先打开详情，不自动播放</option>{sourceEpisodes(target).map(({ playlistId, episode }) => <option key={JSON.stringify([playlistId, episode.id])} value={JSON.stringify([playlistId, episode.id])} disabled={episode.locked}>{target.playlists.find(p => p.id === playlistId)?.label || playlistId} · {episode.season === undefined ? "" : `第 ${episode.season} 季 · `}{episode.label || episode.title || `第 ${episode.index} 集`}{episode.locked ? " · 不可播放" : ""}</option>)}</select></label>
-            {available.find(p => p.meta.id === chosen.pluginId)?.methods.includes("media.listEpisodes") && target.playlists.filter(p => p.next).map(p => <button key={p.id} disabled={busy} onClick={() => void more(p.id, p.next!)}>加载候选分集 · {p.label || p.id}</button>)}
-            {selected && (saved ? <p role="status">优先使用新来源进度 · {Math.floor(saved.positionSec)} 秒</p> : progressReady && <label className="hpp-check"><input type="checkbox" checked={usePosition} onChange={e => setUsePosition(e.target.checked)}/>沿用原来源播放位置（当前约 {Math.floor(getPosition())} 秒，不同剪辑可能不一致）</label>)}
-            <button className="primary" disabled={busy || (!!selected && !progressReady)} onClick={() => void confirm()}>确认换源{selected ? "并播放" : "并打开详情"}</button>
+          {busy && !target && <p>正在讀取候選詳情…</p>}
+          {!target && !busy && <button onClick={() => void choose(chosen)}>重試候選詳情</button>}
+          {target && <><p className="hpp-muted">{matchedSourceEpisode(previousEpisode, target) ? "已按明確季集編號定位候選，請確認。" : "無法唯一對齊季集編號，請選擇分集；也可先打開新來源詳情。"}</p>
+            <label className="hpp-source-episode">新來源分集<select aria-label="新來源分集" disabled={busy} value={episodeKey} onChange={e => setEpisodeKey(e.target.value)}><option value="">先打開詳情，不自動播放</option>{sourceEpisodes(target).map(({ playlistId, episode }) => <option key={JSON.stringify([playlistId, episode.id])} value={JSON.stringify([playlistId, episode.id])} disabled={episode.locked}>{target.playlists.find(p => p.id === playlistId)?.label || playlistId} · {episode.season === undefined ? "" : `第 ${episode.season} 季 · `}{episode.label || episode.title || `第 ${episode.index} 集`}{episode.locked ? " · 不可播放" : ""}</option>)}</select></label>
+            {available.find(p => p.meta.id === chosen.pluginId)?.methods.includes("media.listEpisodes") && target.playlists.filter(p => p.next).map(p => <button key={p.id} disabled={busy} onClick={() => void more(p.id, p.next!)}>載入候選分集 · {p.label || p.id}</button>)}
+            {selected && (saved ? <p role="status">優先使用新來源進度 · {Math.floor(saved.positionSec)} 秒</p> : progressReady && <label className="hpp-check"><input type="checkbox" checked={usePosition} onChange={e => setUsePosition(e.target.checked)}/>沿用原來源播放位置（當前約 {Math.floor(getPosition())} 秒，不同剪輯可能不一致）</label>)}
+            <button className="primary" disabled={busy || (!!selected && !progressReady)} onClick={() => void confirm()}>確認換源{selected ? "並播放" : "並打開詳情"}</button>
           </>}
         </>}
     </div></div>

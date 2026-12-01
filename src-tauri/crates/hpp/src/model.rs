@@ -53,7 +53,7 @@ pub struct Requirement {
 pub fn version(raw: &str) -> Result<[u64; 3]> {
     let parts = raw.split('.').collect::<Vec<_>>();
     if parts.len() != 3 {
-        return Err(PluginError::invalid("版本号必须为三段非负整数"));
+        return Err(PluginError::invalid("版本號必須為三段非負整數"));
     }
     let mut out = [0; 3];
     for (i, s) in parts.iter().enumerate() {
@@ -61,20 +61,20 @@ pub fn version(raw: &str) -> Result<[u64; 3]> {
             || (s.len() > 1 && s.starts_with('0'))
             || !s.bytes().all(|b| b.is_ascii_digit())
         {
-            return Err(PluginError::invalid("版本号格式无效"));
+            return Err(PluginError::invalid("版本號格式無效"));
         }
         out[i] = s
             .parse::<u64>()
             .ok()
             .filter(|v| *v <= 9_007_199_254_740_991)
-            .ok_or_else(|| PluginError::invalid("版本号数值过大"))?;
+            .ok_or_else(|| PluginError::invalid("版本號數值過大"))?;
     }
     Ok(out)
 }
 impl Meta {
     pub fn parse(v: Value) -> Result<Self> {
         let m: Self = serde_json::from_value(v)
-            .map_err(|e| PluginError::invalid(format!("插件元信息无效：{e}")))?;
+            .map_err(|e| PluginError::invalid(format!("插件元資訊無效：{e}")))?;
         let b = m.id.as_bytes();
         if b.is_empty()
             || b.len() > 64
@@ -83,7 +83,7 @@ impl Meta {
                 .iter()
                 .all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || b"._-".contains(x))
         {
-            return Err(PluginError::invalid("插件 ID 格式无效"));
+            return Err(PluginError::invalid("插件 ID 格式無效"));
         }
         // Windows device names cannot be used as directory names.
         let stem = m.id.split('.').next().unwrap_or("").to_ascii_uppercase();
@@ -92,30 +92,30 @@ impl Meta {
                 && (stem.starts_with("COM") || stem.starts_with("LPT"))
                 && stem.as_bytes()[3].is_ascii_digit())
         {
-            return Err(PluginError::invalid("插件 ID 使用了 Windows 保留名称"));
+            return Err(PluginError::invalid("插件 ID 使用了 Windows 保留名稱"));
         }
         if m.id.ends_with('.')
             || m.name.trim().is_empty()
             || m.name.chars().count() > 60
             || m.description.chars().count() > 500
         {
-            return Err(PluginError::invalid("插件名称或简介长度无效"));
+            return Err(PluginError::invalid("插件名稱或簡介長度無效"));
         }
         version(&m.version)?;
         if m.protocol != 1 {
-            return Err(PluginError::new("UNSUPPORTED", "不支持该协议主版本"));
+            return Err(PluginError::new("UNSUPPORTED", "不支持該協議主版本"));
         }
         if !matches!(m.kind.as_str(), "source" | "resolver")
             || m.kind == "resolver" && m.matches.is_empty()
         {
-            return Err(PluginError::invalid("插件类型或解析器 matches 无效"));
+            return Err(PluginError::invalid("插件類型或解析器 matches 無效"));
         }
         let mut keys = std::collections::HashSet::new();
         for s in &m.settings {
             let k = s["key"]
                 .as_str()
                 .filter(|x| !x.is_empty())
-                .ok_or_else(|| PluginError::invalid("设置项缺少 key"))?;
+                .ok_or_else(|| PluginError::invalid("設定項缺少 key"))?;
             if !keys.insert(k)
                 || !s["label"].is_string()
                 || !matches!(
@@ -123,7 +123,7 @@ impl Meta {
                     Some("text" | "password" | "switch" | "number" | "select")
                 )
             {
-                return Err(PluginError::invalid("设置项无效或 key 重复"));
+                return Err(PluginError::invalid("設定項無效或 key 重複"));
             }
             if let Some(v) = s.get("default") {
                 validate_setting(s, v)?;
@@ -131,7 +131,7 @@ impl Meta {
         }
         for v in m.timeouts.values() {
             if !v.is_finite() {
-                return Err(PluginError::invalid("调用预算必须为有限数值"));
+                return Err(PluginError::invalid("調用預算必須為有限數值"));
             }
         }
         Ok(m)
@@ -178,12 +178,12 @@ pub fn validate_setting(s: &Value, v: &Value) -> Result<()> {
     if valid {
         Ok(())
     } else {
-        Err(PluginError::invalid("设置值类型、范围或选项无效"))
+        Err(PluginError::invalid("設定值類型、範圍或選項無效"))
     }
 }
 pub fn url(raw: &str, allow_http: bool, external: bool) -> Result<()> {
     if raw.len() > 8192 || raw.chars().any(char::is_control) {
-        return Err(PluginError::invalid("资源地址无效"));
+        return Err(PluginError::invalid("資源地址無效"));
     }
     // eD2k uses a pipe-delimited link body, not a URL authority/host.
     if external
@@ -193,7 +193,7 @@ pub fn url(raw: &str, allow_http: bool, external: bool) -> Result<()> {
     {
         return Ok(());
     }
-    let u = url::Url::parse(raw).map_err(|_| PluginError::invalid("需要绝对资源地址"))?;
+    let u = url::Url::parse(raw).map_err(|_| PluginError::invalid("需要絕對資源地址"))?;
     let valid = if external {
         matches!(
             u.scheme(),
@@ -203,14 +203,14 @@ pub fn url(raw: &str, allow_http: bool, external: bool) -> Result<()> {
         u.scheme() == "https" || allow_http && u.scheme() == "http"
     };
     if !valid || !u.username().is_empty() || u.password().is_some() {
-        return Err(PluginError::invalid("资源地址协议或认证信息不合法"));
+        return Err(PluginError::invalid("資源地址協議或認證資訊不合法"));
     }
     Ok(())
 }
 pub(crate) fn object(v: Value) -> Result<Map<String, Value>> {
     v.as_object()
         .cloned()
-        .ok_or_else(|| PluginError::internal("插件返回值必须为对象"))
+        .ok_or_else(|| PluginError::internal("插件返回值必須為對象"))
 }
 pub(crate) fn required(o: &Map<String, Value>, key: &str) -> Result<String> {
     o.get(key)
@@ -221,7 +221,7 @@ pub(crate) fn required(o: &Map<String, Value>, key: &str) -> Result<String> {
 }
 pub(crate) fn id(o: &Map<String, Value>, key: &str) -> Result<()> {
     if required(o, key)?.len() > 256 {
-        Err(PluginError::internal(format!("{key} 超长")))
+        Err(PluginError::internal(format!("{key} 超長")))
     } else {
         Ok(())
     }
@@ -233,7 +233,7 @@ pub(crate) fn text(o: &mut Map<String, Value>, key: &str, max: usize) -> Result<
     if let Some(v) = o.get_mut(key) {
         let s = v
             .as_str()
-            .ok_or_else(|| PluginError::internal(format!("{key} 必须为文本")))?;
+            .ok_or_else(|| PluginError::internal(format!("{key} 必須為文本")))?;
         *v = Value::String(s.chars().take(max).collect());
     }
     Ok(())
@@ -285,7 +285,7 @@ pub fn media_item(v: Value, http: bool) -> Result<Value> {
             list(v, 100, |v| {
                 v.as_str()
                     .map(|s| json!(s.chars().take(60).collect::<String>()))
-                    .ok_or_else(|| PluginError::internal("tags 必须为文本"))
+                    .ok_or_else(|| PluginError::internal("tags 必須為文本"))
             })?,
         );
     }
@@ -293,7 +293,7 @@ pub fn media_item(v: Value, http: bool) -> Result<Value> {
         if o.get(k)
             .is_some_and(|v| !v.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0))
         {
-            return Err(PluginError::internal(format!("{k} 必须为非负数")));
+            return Err(PluginError::internal(format!("{k} 必須為非負數")));
         }
     }
     if let Some(v) = o.remove("author") {
@@ -306,7 +306,7 @@ pub fn media_item(v: Value, http: bool) -> Result<Value> {
             a.insert("avatar".into(), resource(v, http)?);
         }
         if a.get("followers").is_some_and(|v| !v.as_u64().is_some()) {
-            return Err(PluginError::internal("followers 必须为非负整数"));
+            return Err(PluginError::internal("followers 必須為非負整數"));
         }
         keep(
             &mut a,
@@ -324,7 +324,7 @@ pub fn media_item(v: Value, http: bool) -> Result<Value> {
             !v.as_f64()
                 .is_some_and(|n| n.is_finite() && n >= 0.0 && n.fract() == 0.0)
         }) {
-            return Err(PluginError::internal("stats 必须为非负整数"));
+            return Err(PluginError::internal("stats 必須為非負整數"));
         }
         o.insert("stats".into(), Value::Object(stats));
     }
@@ -334,7 +334,7 @@ pub fn media_item(v: Value, http: bool) -> Result<Value> {
     if o.get("status")
         .is_some_and(|v| !matches!(v.as_str(), Some("ongoing" | "finished" | "upcoming")))
     {
-        return Err(PluginError::internal("status 无效"));
+        return Err(PluginError::internal("status 無效"));
     }
     for k in ["cover", "backdrop"] {
         if let Some(v) = o.remove(k) {
@@ -350,7 +350,7 @@ pub fn media_item(v: Value, http: bool) -> Result<Value> {
     ] {
         if let Some(v) = o.get(k) {
             if !v.as_f64().is_some_and(|x| x >= 0.0 && x.fract() == 0.0) {
-                return Err(PluginError::internal(format!("{k} 必须为非负整数")));
+                return Err(PluginError::internal(format!("{k} 必須為非負整數")));
             }
         }
     }
@@ -394,7 +394,7 @@ fn episode(v: Value, http: bool) -> Result<Value> {
         .and_then(Value::as_f64)
         .is_some_and(|x| x >= 1.0 && x.fract() == 0.0)
     {
-        return Err(PluginError::internal("分集 index 必须为正整数"));
+        return Err(PluginError::internal("分集 index 必須為正整數"));
     }
     keep(
         &mut o,
@@ -420,28 +420,28 @@ fn episode(v: Value, http: bool) -> Result<Value> {
             !v.as_f64()
                 .is_some_and(|n| n.is_finite() && n >= 0.0 && n.fract() == 0.0)
         }) {
-            return Err(PluginError::internal(format!("{k} 必须为非负整数")));
+            return Err(PluginError::internal(format!("{k} 必須為非負整數")));
         }
     }
     for k in ["episodeNumber", "durationSec"] {
         if o.get(k)
             .is_some_and(|v| !v.as_f64().is_some_and(|n| n.is_finite() && n >= 0.0))
         {
-            return Err(PluginError::internal(format!("{k} 必须为非负数")));
+            return Err(PluginError::internal(format!("{k} 必須為非負數")));
         }
     }
     for k in ["label", "title", "lockReason"] {
         text(&mut o, k, 200)?;
     }
     if o.get("locked").is_some_and(|v| !v.is_boolean()) {
-        return Err(PluginError::internal("locked 必须为布尔值"));
+        return Err(PluginError::internal("locked 必須為布爾值"));
     }
     Ok(Value::Object(o))
 }
 fn list<F: Fn(Value) -> Result<Value>>(v: Value, max: usize, f: F) -> Result<Value> {
     let a = v
         .as_array()
-        .ok_or_else(|| PluginError::internal("返回值应为数组"))?;
+        .ok_or_else(|| PluginError::internal("返回值應為數組"))?;
     Ok(Value::Array(
         a.iter()
             .take(max)
@@ -456,7 +456,7 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
         let mut s = object(v)?;
         let kind = s.get("kind").and_then(Value::as_str).unwrap_or("media");
         if !matches!(kind, "media" | "page" | "external") || resolver && kind == "page" {
-            return Err(PluginError::internal("无效流类型或递归解析"));
+            return Err(PluginError::internal("無效流類型或遞歸解析"));
         }
         url(&required(&s, "url")?, http, kind == "external")?;
         if kind == "media"
@@ -484,13 +484,13 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
             if s.get(key)
                 .is_some_and(|v| !v.as_u64().is_some_and(|n| n > 0))
             {
-                return Err(PluginError::internal(format!("{key} 必须为正整数")));
+                return Err(PluginError::internal(format!("{key} 必須為正整數")));
             }
         }
         if s.get("codec")
             .is_some_and(|v| !matches!(v.as_str(), Some("h264" | "hevc" | "av1")))
         {
-            return Err(PluginError::internal("无效视频编码"));
+            return Err(PluginError::internal("無效影片編碼"));
         }
         keep(
             &mut s,
@@ -515,7 +515,7 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
         Ok(Value::Object(s))
     })?;
     if streams.as_array().is_none_or(Vec::is_empty) {
-        return Err(PluginError::internal("没有合法可播放流"));
+        return Err(PluginError::internal("沒有合法可播放流"));
     }
     o.insert("streams".into(), streams);
     keep(
@@ -559,14 +559,14 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
                     s.get("format").and_then(Value::as_str),
                     Some("vtt" | "srt" | "ass")
                 ) {
-                    return Err(PluginError::internal("字幕 format 无效"));
+                    return Err(PluginError::internal("字幕 format 無效"));
                 }
                 if s.get("language").is_some_and(|v| !v.is_string()) {
-                    return Err(PluginError::internal("字幕 language 必须为文本"));
+                    return Err(PluginError::internal("字幕 language 必須為文本"));
                 }
                 text(&mut s, "label", 200)?;
                 if s.get("default").is_some_and(|v| !v.is_boolean()) {
-                    return Err(PluginError::internal("字幕 default 必须为布尔值"));
+                    return Err(PluginError::internal("字幕 default 必須為布爾值"));
                 }
                 crate::network::headers(s.get("headers").unwrap_or(&Value::Null))?;
                 keep(
@@ -616,7 +616,7 @@ pub(crate) fn validate_result_with_warnings(
                 Ok(Value::Object(p))
             })?;
             if playlists.as_array().is_none_or(Vec::is_empty) {
-                return Err(PluginError::internal("详情缺少合法播放列表"));
+                return Err(PluginError::internal("詳情缺少合法播放列表"));
             }
             let mut item = object(media_item(v, http)?)?;
             item.insert("playlists".into(), playlists);
@@ -626,7 +626,7 @@ pub(crate) fn validate_result_with_warnings(
                     list(v, 100, |v| {
                         let mut s = object(v)?;
                         if !s["number"].as_u64().is_some() {
-                            return Err(PluginError::internal("season.number 无效"));
+                            return Err(PluginError::internal("season.number 無效"));
                         }
                         required(&s, "label")?;
                         text(&mut s, "label", 200)?;
@@ -662,7 +662,7 @@ pub(crate) fn validate_result_with_warnings(
             if o.get("next")
                 .is_some_and(|v| !v.is_null() && !v.is_string())
             {
-                return Err(PluginError::internal("next 必须为字符串或 null"));
+                return Err(PluginError::internal("next 必須為字符串或 null"));
             }
             o.insert("items".into(), items);
             Ok(Value::Object(o))
@@ -678,7 +678,7 @@ pub(crate) fn validate_result_with_warnings(
                 url(&raw, http, false)?;
                 let u = url::Url::parse(&raw).unwrap();
                 if u.path() != "/" || u.query().is_some() || u.fragment().is_some() {
-                    return Err(PluginError::internal("线路必须为纯 origin"));
+                    return Err(PluginError::internal("線路必須為純 origin"));
                 }
                 o.insert("url".into(), json!(u.origin().ascii_serialization()));
                 keep(&mut o, &["id", "label", "url"]);
@@ -690,7 +690,7 @@ pub(crate) fn validate_result_with_warnings(
                 !ids.insert(v["id"].clone().to_string())
                     || !urls.insert(v["url"].clone().to_string())
             }) {
-                return Err(PluginError::internal("线路 ID 或 origin 重复"));
+                return Err(PluginError::internal("線路 ID 或 origin 重複"));
             }
             Ok(v)
         }
@@ -707,11 +707,11 @@ pub(crate) fn validate_result_with_warnings(
         "search.suggest" | "search.trending" => list(v, 100, |v| {
             v.as_str()
                 .map(|s| json!(s.chars().take(200).collect::<String>()))
-                .ok_or_else(|| PluginError::internal("联想应为字符串"))
+                .ok_or_else(|| PluginError::internal("聯想應為字符串"))
         }),
         _ => Err(PluginError::new(
             "UNSUPPORTED",
-            format!("尚未实现该返回类型校验：{method}"),
+            format!("尚未實現該返回類型校驗：{method}"),
         )),
     }
 }

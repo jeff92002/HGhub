@@ -2,7 +2,7 @@
 import type { Cookie, ErrorCode, HostApi, HostEnv, HttpRequest, HttpResponse, Json, TransferValue } from "./protocol";
 
 export class MockPluginError extends Error {
-  constructor(public code: ErrorCode, message = "插件出错", options: { retryAfterSec?: number; retryable?: boolean; details?: Json; cause?: unknown } = {}) {
+  constructor(public code: ErrorCode, message = "插件出錯", options: { retryAfterSec?: number; retryable?: boolean; details?: Json; cause?: unknown } = {}) {
     super(message); this.name = "PluginError"; Object.assign(this, options);
   }
 }
@@ -18,7 +18,7 @@ export interface MockHostOptions {
 export function createMockHost(options: MockHostOptions = {}) {
   const now = options.now || Date.now, data = new Map<string, { value: TransferValue; expires?: number }>();
   const cookies: Cookie[] = [], logs: { level: string; values: unknown[] }[] = [];
-  const unsupported = (name: string): never => { throw new MockPluginError("UNSUPPORTED", `假宿主请注入 ${name} 适配器`); };
+  const unsupported = (name: string): never => { throw new MockPluginError("UNSUPPORTED", `假宿主請注入 ${name} 適配器`); };
   const encoder = new TextEncoder(), decoder = new TextDecoder();
   const bytes = (v: string | Uint8Array) => typeof v === "string" ? encoder.encode(v) : v;
   const clone = <T,>(v: T): T => structuredClone(v);
@@ -34,8 +34,8 @@ export function createMockHost(options: MockHostOptions = {}) {
   const hg: HostApi = {
     ...(options.webview ? { webview: options.webview } : {}),
     PluginError: MockPluginError,
-    env: { protocol: "1.0.0-dev", app: { name: "HGhub mock", version: "0.0.1" }, plugin: options.plugin || { id: "fixture.mock", version: "1.0.0" }, platform: "windows", locale: "zh-CN", media: { codecs: [], formats: [] }, ...options.env, features },
-    endpoint: { current: clone(options.endpoint || null), url(path) { if (!options.endpoint) throw new MockPluginError("UNSUPPORTED", "尚无站点线路"); const u = new URL(path, options.endpoint.url); if (!path.startsWith("/") || path.startsWith("//") || u.origin !== new URL(options.endpoint.url).origin) throw new MockPluginError("INVALID_ARGUMENT", "路径必须位于当前 origin"); return u.href; } },
+    env: { protocol: "1.0.0-dev", app: { name: "HGhub mock", version: "0.0.1" }, plugin: options.plugin || { id: "fixture.mock", version: "1.0.0" }, platform: "windows", locale: "zh-HK", media: { codecs: [], formats: [] }, ...options.env, features },
+    endpoint: { current: clone(options.endpoint || null), url(path) { if (!options.endpoint) throw new MockPluginError("UNSUPPORTED", "尚無站點線路"); const u = new URL(path, options.endpoint.url); if (!path.startsWith("/") || path.startsWith("//") || u.origin !== new URL(options.endpoint.url).origin) throw new MockPluginError("INVALID_ARGUMENT", "路徑必須位於當前 origin"); return u.href; } },
     settings: { get: <T,>(key: string) => clone(options.settings?.[key]) as T | undefined, getAll: () => clone(options.settings || {}) },
     http: { async fetch<T = string>(request: HttpRequest): Promise<HttpResponse<T>> {
       request.signal?.throwIfAborted();
@@ -61,7 +61,7 @@ export function createMockHost(options: MockHostOptions = {}) {
     codec: {
       utf8Encode: s => encoder.encode(s), utf8Decode: b => decoder.decode(b), decodeText: (b, charset) => new TextDecoder(charset).decode(b),
       hexEncode: data => [...bytes(data)].map(b => b.toString(16).padStart(2, "0")).join(""),
-      hexDecode(text) { if (!/^(?:[0-9a-f]{2})*$/i.test(text)) throw new MockPluginError("INVALID_ARGUMENT", "无效十六进制"); return Uint8Array.from(text.match(/../g) || [], s => parseInt(s, 16)); },
+      hexDecode(text) { if (!/^(?:[0-9a-f]{2})*$/i.test(text)) throw new MockPluginError("INVALID_ARGUMENT", "無效十六進制"); return Uint8Array.from(text.match(/../g) || [], s => parseInt(s, 16)); },
       base64Encode(data, config = {}) { let binary = ""; for (const b of bytes(data)) binary += String.fromCharCode(b); let result = btoa(binary); if (config.urlSafe) result = result.replace(/\+/g, "-").replace(/\//g, "_"); return config.pad === false ? result.replace(/=+$/, "") : result; },
       base64Decode: text => Uint8Array.from(atob(text.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0)),
     },

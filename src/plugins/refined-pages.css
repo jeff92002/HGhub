@@ -48,7 +48,7 @@
 .refined-search .refined-scope .browse-filters {flex-basis:100%;margin:0}
 .refined-search-idle {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(240px,1fr);gap:24px;align-items:start}
 .refined-search-recents>section {margin:0 0 24px;padding:16px;background:var(--p-s1);border-radius:var(--r-lg)}
-.refined-search-recents:empty::before {content:'搜索作品、作者或题材';display:block;padding:48px 16px;text-align:center;color:var(--p-dim);font-size:14px}
+.refined-search-recents:empty::before {content:'搜尋作品、作者或題材';display:block;padding:48px 16px;text-align:center;color:var(--p-dim);font-size:14px}
 .refined-section-heading {display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 4px 12px}
 .refined-section-heading h2 {font-size:13px;color:var(--p-mut);font-weight:600}
 .refined-section-heading button {display:flex;align-items:center;color:var(--p-primary);font-size:12px}

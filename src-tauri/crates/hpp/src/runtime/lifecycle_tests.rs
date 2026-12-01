@@ -22,7 +22,7 @@ async fn healthy_runtime_disposes_once_with_no_io_and_failed_hook_does_not_block
         assert_eq!(entries.iter().filter(|entry| entry["text"] == "dispose").count(), 1);
         if hook.starts_with("for") { assert!(entries.iter().any(|entry| entry["text"] == "cleaned")); }
         if hook.starts_with("throw") || hook.starts_with("while") {
-            assert!(entries.iter().any(|entry| entry["text"] == "插件卸载通知失败"));
+            assert!(entries.iter().any(|entry| entry["text"] == "插件卸載通知失敗"));
         }
         assert_eq!(store.operation("keys", &Transfer::from_json(json!({"prefix":""}))).unwrap().json(), json!([]));
     }

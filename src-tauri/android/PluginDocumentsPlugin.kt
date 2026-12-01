@@ -35,10 +35,10 @@ internal class GrantedPluginDocuments(private val resolver: ContentResolver) {
         val uri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
         val result = mutableListOf<Child>()
         val projection = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE)
-        val cursor = resolver.query(uri, projection, null, null, null) ?: error("文件提供者未返回目录")
+        val cursor = resolver.query(uri, projection, null, null, null) ?: error("檔案提供者未返回目錄")
         cursor.use {
             while (it.moveToNext()) {
-                require(result.size < 5000) { "目录条目过多，请选择更小的插件目录" }
+                require(result.size < 5000) { "目錄條目過多，請選擇更小的插件目錄" }
                 result.add(Child(it.getString(0), it.getString(1), it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR))
             }
         }
@@ -48,8 +48,8 @@ internal class GrantedPluginDocuments(private val resolver: ContentResolver) {
     fun select(tree: Uri): JSObject {
         val files = children(tree, DocumentsContract.getTreeDocumentId(tree))
             .filter { !it.directory && it.name.endsWith(".json", ignoreCase = true) }.sortedBy { it.name }
-        require(files.isNotEmpty()) { "该目录没有 JSON 插件列表，请选择列表所在目录" }
-        require(files.size <= 500) { "目录中的列表超过 500 个" }
+        require(files.isNotEmpty()) { "該目錄沒有 JSON 插件列表，請選擇列表所在目錄" }
+        require(files.size <= 500) { "目錄中的列表超過 500 個" }
         val result = JSArray()
         locations.clear()
         for (file in files) {
@@ -61,14 +61,14 @@ internal class GrantedPluginDocuments(private val resolver: ContentResolver) {
     }
 
     fun resolve(base: String, reference: String): String {
-        val location = locations[base] ?: throw SecurityException("请先选择列表所在目录并授权")
+        val location = locations[base] ?: throw SecurityException("請先選擇列表所在目錄並授權")
         val path = PluginDocumentPaths.resolve(location.path, reference)
         var parent = DocumentsContract.getTreeDocumentId(location.tree)
         for ((index, name) in path.withIndex()) {
             val matches = children(location.tree, parent).filter { it.name == name }
-            require(matches.size == 1) { "目录中找不到唯一的文件：$name" }
+            require(matches.size == 1) { "目錄中找不到唯一的檔案：$name" }
             val child = matches.single()
-            require(child.directory == (index < path.lastIndex)) { "列表条目的文件类型不匹配：$name" }
+            require(child.directory == (index < path.lastIndex)) { "列表條目的檔案類型不匹配：$name" }
             parent = child.id
         }
         val uri = DocumentsContract.buildDocumentUriUsingTree(location.tree, parent).toString()
@@ -101,12 +101,12 @@ class PluginDocumentsPlugin(private val activity: Activity) : Plugin(activity) {
         }
         val tree = result.data?.data
         if (result.resultCode != Activity.RESULT_OK || tree == null) {
-            invoke.reject("未取得目录授权", "UNSUPPORTED")
+            invoke.reject("未取得目錄授權", "UNSUPPORTED")
             return
         }
         reads.execute {
             try { invoke.resolve(documents.select(tree)) }
-            catch (error: Exception) { invoke.reject(error.message ?: "无法读取所选目录", "INVALID_ARGUMENT") }
+            catch (error: Exception) { invoke.reject(error.message ?: "無法讀取所選目錄", "INVALID_ARGUMENT") }
         }
     }
 
@@ -116,7 +116,7 @@ class PluginDocumentsPlugin(private val activity: Activity) : Plugin(activity) {
         reads.execute {
             try { invoke.resolve(JSObject().put("location", documents.resolve(args.base, args.reference))) }
             catch (error: SecurityException) { invoke.reject(error.message, "UNSUPPORTED") }
-            catch (error: Exception) { invoke.reject(error.message ?: "无法读取目录条目", "INVALID_ARGUMENT") }
+            catch (error: Exception) { invoke.reject(error.message ?: "無法讀取目錄條目", "INVALID_ARGUMENT") }
         }
     }
 }

@@ -38,7 +38,7 @@ impl PluginManager {
         request_id: String,
     ) -> Result<PreparedMedia> {
         if request_id.is_empty() || request_id.len() > 128 {
-            return Err(PluginError::invalid("requestId 无效"));
+            return Err(PluginError::invalid("requestId 無效"));
         }
         let cancel = CancellationToken::new();
         {
@@ -70,7 +70,7 @@ impl PluginManager {
                 .unwrap()
                 .get(id)
                 .cloned()
-                .ok_or_else(|| PluginError::new("NOT_FOUND", "媒体会话已释放"))?;
+                .ok_or_else(|| PluginError::new("NOT_FOUND", "媒體會話已釋放"))?;
             if session.cancel.is_cancelled() {
                 return Err(PluginError::cancelled());
             }
@@ -80,15 +80,15 @@ impl PluginManager {
                     .lock()
                     .unwrap()
                     .clone()
-                    .ok_or_else(|| PluginError::invalid("图片会话不能刷新"));
+                    .ok_or_else(|| PluginError::invalid("圖片會話不能刷新"));
             }
             if version != session.version {
-                return Err(PluginError::invalid("媒体版本无效"));
+                return Err(PluginError::invalid("媒體版本無效"));
             }
             let mut input = session
                 .refresh_input
                 .clone()
-                .ok_or_else(|| PluginError::invalid("图片会话不能刷新"))?;
+                .ok_or_else(|| PluginError::invalid("圖片會話不能刷新"))?;
             if let Some(task) = tasks.get(id) {
                 task.subscribe()
             } else {
@@ -148,7 +148,7 @@ impl PluginManager {
             }
             tokio::select! {
                 _ = cancel.cancelled() => return Err(PluginError::cancelled()),
-                changed = receiver.changed() => changed.map_err(|_| PluginError::internal("刷新任务结束但缺少结果"))?,
+                changed = receiver.changed() => changed.map_err(|_| PluginError::internal("刷新任務結束但缺少結果"))?,
             }
         }
     }

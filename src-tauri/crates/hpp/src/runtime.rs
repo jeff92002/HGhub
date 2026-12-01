@@ -101,7 +101,7 @@ impl Engine {
                         ctx.clone(),
                         move |op: String, raw: String, scope: String| -> String {
                             let result = serde_json::from_str::<Transfer>(&raw)
-                                .map_err(|_| PluginError::invalid("宿主桥接参数无效"))
+                                .map_err(|_| PluginError::invalid("宿主橋接參數無效"))
                                 .and_then(|p| {
                                     p.validate(8 * 1024 * 1024)?;
                                     n.borrow_mut().sync(&op, p, &scope)
@@ -132,7 +132,7 @@ impl Engine {
                 }
                 Ok(Persistent::save(&ctx, api))
             })
-            .map_err(|e| PluginError::internal(format!("宿主前导脚本加载失败：{e}")))?;
+            .map_err(|e| PluginError::internal(format!("宿主前導腳本載入失敗：{e}")))?;
         let active = owner.clone();
         let hook_interrupted = interrupted.clone();
         let hook_api = api.clone();
@@ -188,7 +188,7 @@ impl Engine {
             } else {
                 e.to_string()
             };
-            let mut err = PluginError::internal("插件执行失败");
+            let mut err = PluginError::internal("插件執行失敗");
             err.details = Some(json!({"engine":detail}));
             err
         })
@@ -223,7 +223,7 @@ impl Engine {
                         return Err(rquickjs::Error::new_from_js_message(
                             "module",
                             "HPP",
-                            "只允许 meta 与 default 两个导出",
+                            "只允許 meta 與 default 兩個導出",
                         ));
                     }
                     let factory: Function = ns.get("default")?;
@@ -309,7 +309,7 @@ impl Engine {
             })
             .map_err(|e| self.error(e))?;
             let value = self.wait_initialization::<String>(promise, deadline)?;
-            serde_json::from_str(&value).map_err(|_| PluginError::internal("能力发现失败"))
+            serde_json::from_str(&value).map_err(|_| PluginError::internal("能力發現失敗"))
         })();
         *self.initialization_deadline.borrow_mut() = None;
         self.initialized.set(result.is_ok());
@@ -353,7 +353,7 @@ impl Engine {
                     let mut error = if self.interrupted.load(Ordering::Relaxed) {
                         PluginError::timeout()
                     } else {
-                        PluginError::internal("插件异步任务失败")
+                        PluginError::internal("插件異步任務失敗")
                     };
                     error.details = Some(json!({"engine":format!("{ex:?}")}));
                     error
@@ -375,7 +375,7 @@ impl Drop for Engine {
             if let Err(error) = self.invoke("dispose", ()) {
                 self.native.borrow().logs.lock().unwrap().push(
                     "error",
-                    "插件卸载通知失败",
+                    "插件卸載通知失敗",
                     "",
                     Some(&json!({"code":error.code,"details":error.details})),
                 );
@@ -395,7 +395,7 @@ fn response(r: Result<Transfer>) -> String {
 
 pub fn inspect(source: &str) -> Result<Meta> {
     if source.len() > 2 * 1024 * 1024 {
-        return Err(PluginError::invalid("插件文件超过 2 MiB"));
+        return Err(PluginError::invalid("插件檔案超過 2 MiB"));
     }
     let e = Engine::new(Default::default(), Default::default(), Default::default())?;
     e.inspect(source)
@@ -600,7 +600,7 @@ impl Worker {
                         failures += 1;
                         if failures >= 3 {
                             let error = PluginError::internal(
-                                "运行时连续故障，已停止；请重试或重新启用插件",
+                                "運行時連續故障，已停止；請重試或重新啓用插件",
                             );
                             logs.lock().unwrap().push(
                                 "error",
@@ -618,7 +618,7 @@ impl Worker {
                                     reason.clone()
                                 }
                             } else {
-                                PluginError::internal("插件运行时已重建")
+                                PluginError::internal("插件運行時已重建")
                             };
                             c.cancel.cancel();
                             token_map.lock().unwrap().remove(&id);
@@ -650,16 +650,16 @@ impl Worker {
                             token_map.lock().unwrap().remove(&id);
                             let result = (|| {
                                 let v: Value = serde_json::from_str(&raw)
-                                    .map_err(|_| PluginError::internal("无效插件结果"))?;
+                                    .map_err(|_| PluginError::internal("無效插件結果"))?;
                                 if v["ok"] == true {
                                     let value: Transfer =
                                         serde_json::from_value(v["value"].clone())
-                                            .map_err(|_| PluginError::internal("无效插件数据"))?;
+                                            .map_err(|_| PluginError::internal("無效插件資料"))?;
                                     value.validate(8 * 1024 * 1024)?;
                                     Ok(value)
                                 } else {
                                     Err(serde_json::from_value(v["error"].clone())
-                                        .unwrap_or_else(|_| PluginError::internal("插件执行失败")))
+                                        .unwrap_or_else(|_| PluginError::internal("插件執行失敗")))
                                 }
                             })();
                             if result.is_ok() {
@@ -695,17 +695,17 @@ impl Worker {
                                         })
                                     })
                                     .ok_or_else(|| {
-                                        PluginError::new("UNSUPPORTED", "请从账号登录按钮打开网页")
+                                        PluginError::new("UNSUPPORTED", "請從帳戶登入按鈕打開網頁")
                                     })?;
                                 if calls.values().any(|c| c.web_wait.is_some()) {
                                     return Err(PluginError::new(
                                         "RATE_LIMITED",
-                                        "该插件已有登录窗口",
+                                        "該插件已有登入窗口",
                                     ));
                                 }
                                 let params: Transfer =
                                     serde_json::from_value(msg["params"].clone())
-                                        .map_err(|_| PluginError::invalid("无效网页登录参数"))?;
+                                        .map_err(|_| PluginError::invalid("無效網頁登入參數"))?;
                                 params.validate(8 * 1024 * 1024)?;
                                 Ok((
                                     provider,
@@ -757,7 +757,7 @@ impl Worker {
                         tokio::spawn(async move {
                             let result = async {
                                 let p: Transfer = serde_json::from_value(msg["params"].clone())
-                                    .map_err(|_| PluginError::invalid("无效宿主参数"))?;
+                                    .map_err(|_| PluginError::invalid("無效宿主參數"))?;
                                 p.validate(8 * 1024 * 1024)?;
                                 let op = msg["op"].as_str().unwrap_or("");
                                 if op == "http" {
@@ -773,7 +773,7 @@ impl Worker {
                                     .await;
                                     Ok(Transfer::Null)
                                 } else {
-                                    Err(PluginError::new("UNSUPPORTED", "宿主方法未实现"))
+                                    Err(PluginError::new("UNSUPPORTED", "宿主方法未實現"))
                                 }
                             };
                             let result = tokio::select! {biased; _=cancel.cancelled()=>Err(PluginError::cancelled()),r=result=>r};
@@ -805,10 +805,10 @@ impl Worker {
         std::thread::Builder::new()
             .name(thread_name)
             .spawn(run_worker)
-            .map_err(|e| PluginError::internal(format!("无法创建插件线程：{e}")))?;
+            .map_err(|e| PluginError::internal(format!("無法創建插件線程：{e}")))?;
         let methods = ready_rx
             .await
-            .map_err(|_| PluginError::internal("插件初始化线程退出"))??;
+            .map_err(|_| PluginError::internal("插件初始化線程退出"))??;
         initialization.0.take();
         Ok(Self {
             sender,
@@ -836,7 +836,7 @@ impl Worker {
         self.stop();
         tokio::time::timeout(Duration::from_secs(3), self.sender.closed())
             .await
-            .map_err(|_| PluginError::internal("旧插件尚未停止，请重试更新"))
+            .map_err(|_| PluginError::internal("舊插件尚未停止，請重試更新"))
     }
     pub fn cancel(&self, id: &str) {
         if let Some(t) = self.tokens.lock().unwrap().get(id) {
@@ -865,7 +865,7 @@ impl Worker {
             .slots
             .clone()
             .try_acquire_owned()
-            .map_err(|_| PluginError::new("RATE_LIMITED", "插件调用队列已满"))?;
+            .map_err(|_| PluginError::new("RATE_LIMITED", "插件調用隊列已滿"))?;
         let cancel = CancellationToken::new();
         // Dropping an IPC/refresh future must also cancel work owned by that call.
         struct CancelOnDrop(CancellationToken);
@@ -878,7 +878,7 @@ impl Worker {
         {
             let mut tokens = self.tokens.lock().unwrap();
             if tokens.contains_key(&id) {
-                return Err(PluginError::invalid("requestId 重复"));
+                return Err(PluginError::invalid("requestId 重複"));
             }
             tokens.insert(id.clone(), cancel.clone());
         }
@@ -899,10 +899,10 @@ impl Worker {
             .is_err()
         {
             self.tokens.lock().unwrap().remove(&id);
-            return Err(PluginError::new("RATE_LIMITED", "插件调用不可用"));
+            return Err(PluginError::new("RATE_LIMITED", "插件調用不可用"));
         }
         receive
             .await
-            .map_err(|_| PluginError::internal("插件运行时已停止"))?
+            .map_err(|_| PluginError::internal("插件運行時已停止"))?
     }
 }
