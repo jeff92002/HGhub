@@ -24,7 +24,7 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   await page.getByLabel('介面字體',{exact:true}).selectOption('standard');
   assert.equal(await headingSize(), standard);
   await page.getByLabel('啓動後打開',{exact:true}).selectOption('category');
-  await page.getByLabel('每行卡片數',{exact:true}).selectOption('5');
+  await page.getByLabel('分類排版',{exact:true}).selectOption('5');
   await page.getByRole('button',{name:'首頁自動播放',exact:true}).click();
   await page.getByRole('button',{name:/首頁播放片源/}).click();
   await page.getByRole('button',{name:'全選',exact:true}).click();

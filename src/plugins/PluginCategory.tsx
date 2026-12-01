@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useStore } from "../store";
+import { ISearch, IPlayF } from "../icons";
 import { isMobile } from "../environment";
 import { EmptySources, FilterControls, Notice, type OpenMedia } from "./BrowsePages";
 import { useHost } from "./HostContext";
@@ -141,8 +143,52 @@ function CategoryQuery({ branch, node, preview, publish }: { branch: Branch; nod
   </>;
 }
 
-function CategoryGroup({ label, branches, preview, select, open }: {
+const cardKey = ({plugin, item}: Card) => JSON.stringify([plugin.meta.id, item.id]);
+
+function interleave(active: (Lane | undefined)[], preview: boolean) {
+  const cards: Card[] = [], seen = new Set<string>();
+  const max = Math.max(0,...active.map(l => l?.cards.length || 0));
+  for (let index = 0; index < max && (!preview || cards.length < 8); index++) {
+    for (const lane of active) {
+      const card = lane?.cards[index]; if (!card) continue;
+      const id = cardKey(card);
+      if (!seen.has(id)) { seen.add(id); cards.push(card); }
+      if (preview && cards.length === 8) break;
+    }
+  }
+  return cards;
+}
+
+function CatalogDetails({card, label, open}: {card: Card; label: string; open: OpenMedia}) {
+  const {plugin, item, cover} = card;
+  const request = usePluginRequests();
+  const [extra, setExtra] = useState<MediaItem>();
+  useEffect(() => {
+    if (item.description || !plugin.methods.includes("media.getDetail")) return;
+    let live = true;
+    void request.read<MediaItem>(plugin, "media.getDetail", {id:item.id})
+      .then(detail => { if (live) setExtra(detail); })
+      .catch(() => { /* The full details page offers retry; the listing still works. */ });
+    return () => { live = false; };
+  }, [request, plugin, item.id, item.description]);
+  const media = {...item, ...extra};
+  const image = media.backdrop || (!cover && !item.cover ? media.cover : undefined);
+  const [backdrop] = useAssetUrls(plugin.meta.id, image ? [image] : []);
+  const picture = backdrop || cover;
+  const duration = media.durationSec ? Math.ceil(media.durationSec / 60) + " 分鐘" : undefined;
+  return <aside className="hg-film-detail" aria-label="所選影片詳情">
+    <div className="hg-catalog-cover">{picture ? <img src={picture} alt=""/> : <span>{media.title.slice(0,2)}</span>}</div>
+    <div className="hg-catalog-body"><h2>{media.title}</h2><p className="hg-meta">{[media.tags?.[0] || label, media.year, duration].filter(Boolean).join(" · ")}</p>
+      {media.description && <p className="hg-synopsis">{media.description}</p>}
+      <dl><dt>片源</dt><dd>{plugin.meta.name}</dd>{!!media.episodeCount && <><dt>集數</dt><dd>{media.episodeCount} 集</dd></>}</dl>
+      <button className="hg-open-film" onClick={() => open(plugin.meta.id,item.id)}><IPlayF size={16}/>查看分集與播放</button>
+    </div>
+  </aside>;
+}
+
+function CategoryGroup({ label, branches, preview, select, open, lanes, publish, cards, grid, focused, pick }: {
   label: string; branches: Branch[]; preview: boolean; select: () => void; open: OpenMedia;
+  lanes: Map<string,Lane>; publish: Publish; cards: Card[]; grid: boolean; focused?: Card; pick: (card: Card) => void;
 }) {
   const section = useRef<HTMLElement>(null), [visible, setVisible] = useState(!preview);
   useEffect(() => {
@@ -153,30 +199,23 @@ function CategoryGroup({ label, branches, preview, select, open }: {
     observer.observe(section.current);
     return () => observer.disconnect();
   }, [visible]);
-  const [lanes, setLanes] = useState<Map<string,Lane>>(() => new Map());
-  const publish = useCallback<Publish>((key, lane) => setLanes(old => {
-    const next = new Map(old); if (lane) next.set(key,lane); else next.delete(key); return next;
-  }), []);
   const active = branches.map(b => lanes.get(b.key));
   const busy = active.some(l => !l || l.busy);
-  const cards: Card[] = [], seen = new Set<string>();
-  const max = Math.max(0,...active.map(l => l?.cards.length || 0));
-  for (let index = 0; index < max && (!preview || cards.length < 8); index++) {
-    for (const lane of active) {
-      const card = lane?.cards[index]; if (!card) continue;
-      const id = JSON.stringify([card.plugin.meta.id,card.item.id]);
-      if (!seen.has(id)) { seen.add(id); cards.push(card); }
-      if (preview && cards.length === 8) break;
-    }
-  }
   return <section className="hg-group" ref={section} aria-label={label}>
     <header><h2>{label}</h2>{preview && <button onClick={select} aria-label={"查看全部 · "+label}>查看全部 ›</button>}</header>
     {visible && branches.map(branch => <CategoryListing key={branch.key} branch={branch} preview={preview} publish={publish}/>)}
-    <div className="hpp-cards hg-grid">{cards.map(({plugin,item,cover}) =>
+    {grid ? <div className="hpp-cards hg-grid">{cards.map(({plugin,item,cover}) =>
       <button className="hpp-media-card" key={JSON.stringify([plugin.meta.id,item.id])} onClick={() => open(plugin.meta.id,item.id)}>
         <div className="hpp-poster">{cover ? <img src={cover} alt="" loading="lazy"/> : <span>{item.title.slice(0,2)}</span>}{item.badge && <small>{item.badge}</small>}</div>
         <strong>{item.title}</strong><p>{plugin.meta.name}</p>
-      </button>)}</div>
+      </button>)}</div> : cards.length > 0 && <div className="hg-film-list">
+      <div className="hg-film-columns" aria-hidden="true"><span>片名</span><span>片源</span><span>年份</span></div>
+      {cards.map(card => <button key={cardKey(card)} className="hg-film-row" aria-pressed={card === focused} onClick={() => pick(card)}>
+        <span className="hg-film-name"><span className="hg-thumb">{card.cover ? <img src={card.cover} alt="" loading="lazy"/> : card.item.title.slice(0,2)}</span>
+          <span><strong>{card.item.title}</strong><small>{[card.item.badge || card.item.tags?.[0] || label, card.item.durationSec ? Math.ceil(card.item.durationSec/60) + " 分鐘" : undefined].filter(Boolean).join(" · ")}</small></span>
+        </span><span className="hg-film-source">{card.plugin.meta.name}</span><span className="hg-film-year">{card.item.year || "—"}</span>
+      </button>)}
+    </div>}
     {!visible && <div className="hg-placeholder" aria-hidden="true"/>}
     {busy && visible && <p role="status">正在載入…</p>}
     {!busy && !cards.length && <p>暫無作品</p>}
@@ -190,7 +229,7 @@ export default function PluginCategory({open,manage,openContent}: {open:OpenMedi
   const chosen = available.filter(p => !prefs.excludedCategoryIds.includes(p.meta.id));
   const catalogs = chosen.filter(p => p.methods.includes("catalog.getCategories"));
   const [trees,setTrees] = useState<Map<string,Category[]>>(() => new Map());
-  const publish = useCallback((key:string,tree:Category[]) => setTrees(old => old.get(key) === tree ? old : new Map(old).set(key,tree)),[]);
+  const publishTree = useCallback((key:string,tree:Category[]) => setTrees(old => old.get(key) === tree ? old : new Map(old).set(key,tree)),[]);
   const [selection,select] = useState("");
   const labels = new Map<string,string>(), groups = new Map<string,Branch[]>();
   for (const plugin of catalogs) for (const category of trees.get(pluginKey(plugin)) || []) {
@@ -200,21 +239,49 @@ export default function PluginCategory({open,manage,openContent}: {open:OpenMedi
   }
   const selected = labels.size === 1 ? labels.keys().next().value! : labels.has(selection) ? selection : "";
   const toggle = (id:string) => setPrefs({excludedCategoryIds:prefs.excludedCategoryIds.includes(id) ? prefs.excludedCategoryIds.filter(x => x !== id) : [...prefs.excludedCategoryIds,id]});
+  const [lanes, setLanes] = useState<Map<string,Lane>>(() => new Map());
+  const publish = useCallback<Publish>((key, lane) => setLanes(old => {
+    const next = new Map(old); if (lane) next.set(key,lane); else next.delete(key); return next;
+  }), []);
+  const app = useStore();
+  const grid = app.cardColumns > 0;
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [picked, setPicked] = useState<{group:string; id:string}>();
+  const sections = [...groups].filter(([name]) => !selected || name === selected).map(([name, branches]) => ({
+    name, branches, cards: interleave(branches.map(b => lanes.get(b.key)), !selected),
+  }));
+  const pickedGroup = sections.find(group => group.name === picked?.group);
+  const chosenCard = pickedGroup?.cards.find(card => cardKey(card) === picked?.id);
+  const currentGroup = chosenCard ? pickedGroup : sections.find(group => group.cards.length);
+  const focused = chosenCard || currentGroup?.cards[0];
+  const workbench = useRef<HTMLDivElement>(null);
+  const pick = (group:string, card:Card) => {
+    setPicked({group, id:cardKey(card)});
+    const pane = workbench.current?.querySelector<HTMLElement>(".hg-film-detail");
+    if (pane && getComputedStyle(pane).gridRowStart === "1" && pane.getBoundingClientRect().bottom < 80)
+      pane.scrollIntoView({block:"start"});
+  };
   return <div className={"hpp-page hpp-category-page refined-page hg-catalog"+(isMobile?" refined-mobile":"")}>
-    <header className="hg-catalog-head"><h1>分類</h1></header>
-    <ScrollableCategoryRow className="hg-sources" label="分類片源">{available.map(p => <button key={p.meta.id} aria-pressed={!prefs.excludedCategoryIds.includes(p.meta.id)} onClick={() => toggle(p.meta.id)}>
-      <span aria-hidden="true">{prefs.excludedCategoryIds.includes(p.meta.id) ? "□" : "✓"}</span> {p.meta.name}</button>)}</ScrollableCategoryRow>
+    <header className="hg-catalog-head"><h1>分類</h1><div className="hg-catalog-tools">
+      {!!available.length && <button aria-expanded={sourcesOpen} onClick={() => setSourcesOpen(v => !v)}>片源 · {chosen.length}</button>}
+      <button onClick={() => app.setTab("search")}><ISearch size={16}/>搜尋</button></div></header>
+    {sourcesOpen && <ScrollableCategoryRow className="hg-sources" label="分類片源">{available.map(p => <button key={p.meta.id} aria-pressed={!prefs.excludedCategoryIds.includes(p.meta.id)} onClick={() => toggle(p.meta.id)}>
+      <span aria-hidden="true">{prefs.excludedCategoryIds.includes(p.meta.id) ? "□" : "✓"}</span> {p.meta.name}</button>)}</ScrollableCategoryRow>}
     <div className="hpp-scroll"><div className="hpp-content">
       {!available.length ? <EmptySources manage={manage}/> : !chosen.length && <p>請選擇要顯示的片源。</p>}
-      {catalogs.map(p => <CategoryTree key={pluginKey(p)} plugin={p} publish={publish}/>)}
+      {catalogs.map(p => <CategoryTree key={pluginKey(p)} plugin={p} publish={publishTree}/>)}
       {catalogs.length > 0 && !labels.size && catalogs.every(p => trees.has(pluginKey(p))) && <p>片源暫未提供分類。</p>}
       {catalogs.some(p => !trees.has(pluginKey(p))) && !labels.size && <span className="sr-only">正在讀取分類目錄</span>}
       {labels.size > 1 && <CategoryDirectory labels={labels} selected={selected} select={select}/>}
-      {chosen.filter(p => entries.some(([,method]) => p.methods.includes(method))).map(p => <nav className="hpp-content-entries" key={p.meta.id} aria-label={p.meta.name+"其他內容"}>{entries.filter(([,method]) => p.methods.includes(method)).map(([kind,,label]) =>
+      {(sourcesOpen || !catalogs.length) && chosen.filter(p => entries.some(([,method]) => p.methods.includes(method))).map(p => <nav className="hpp-content-entries" key={p.meta.id} aria-label={p.meta.name+"其他內容"}>{entries.filter(([,method]) => p.methods.includes(method)).map(([kind,,label]) =>
         <button key={kind} aria-label={label+" · "+p.meta.name} onClick={() => openContent(kind,p.meta.id)}><strong>{label}</strong><small>{p.meta.name}</small></button>)}</nav>)}
-      <div className="hg-category-layout">
-        <div className="hg-results">{[...groups].filter(([name]) => !selected || selected === name).map(([name,branches]) =>
-          <CategoryGroup key={JSON.stringify([name,!!selected])} label={labels.get(name)!} branches={branches} preview={!selected} select={() => select(name)} open={open}/>)}</div>
+      <div ref={workbench} className={"hg-category-layout" + (!grid && focused ? " hg-workbench" : "")}>
+        <div className="hg-results">{sections.map(({name,branches,cards}) =>
+          <CategoryGroup key={JSON.stringify([name,!!selected])} label={labels.get(name)!} branches={branches}
+            preview={!selected} select={() => select(name)} open={open} lanes={lanes} publish={publish} grid={grid}
+            cards={cards} focused={currentGroup?.name === name ? focused : undefined} pick={card => pick(name, card)}/>)}</div>
+        {!grid && focused && currentGroup && <CatalogDetails key={JSON.stringify([pluginKey(focused.plugin),focused.item.id])}
+          card={focused} label={labels.get(currentGroup.name)!} open={open}/>}
       </div>
 
     </div></div>

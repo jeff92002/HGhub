@@ -17,7 +17,7 @@
 .hg-category-layout,.hg-results {min-width:0}
 .hg-catalog .hg-group {margin:0 0 24px}
 .hg-group>header {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
-.hg-catalog .hg-group h2 {margin:0;font-size:24px;line-height:1.35}
+.hg-catalog .hg-results .hg-group h2 {margin:0;font-size:24px;line-height:1.35}
 .hg-catalog .hg-group header button {font-size:17px;color:var(--p-primary);background:transparent}
 .hg-catalog .hg-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:16px}
 .hg-catalog .hg-grid .hpp-media-card strong {display:block;font-size:20px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
@@ -31,3 +31,38 @@
 }
 
 .hg-placeholder {min-height:160px}
+
+.refined-page.hg-catalog {
+  --p-bg:#10121a;--p-s1:#151720;--p-s2:#20232e;--p-s3:#292638;--p-s4:#363543;
+  --p-on:#f7f6fb;--p-mut:#b4b4c1;--p-dim:#acaab9;--p-primary:#c4b6ff;--p-tint:#292638;--catalog-line:#30333d
+}
+.theme-light .refined-page.hg-catalog {
+  --p-bg:#f7f7fb;--p-s1:#fff;--p-s2:#eeedf4;--p-s3:#e8e3f4;--p-s4:#d3cfdd;
+  --p-on:#272331;--p-mut:#625e70;--p-dim:#6c6678;--p-primary:#5b4487;--p-tint:#eee8fa;--catalog-line:#d8d5df
+}
+.hg-catalog .hg-catalog-head,.hg-catalog-tools,.hg-catalog-tools button,.hg-open-film{display:flex;align-items:center}
+.hg-catalog .hg-catalog-head{justify-content:space-between;gap:12px}
+.hg-catalog-tools{gap:8px}.hg-catalog-tools button{gap:7px;background:var(--p-s1);border:1px solid var(--catalog-line);border-radius:8px;padding:7px 12px;font-size:16px}
+.hg-catalog .hpp-content{container-type:inline-size}
+.hg-workbench{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px;align-items:start}
+.hg-film-columns,.hg-catalog .hg-film-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(68px,20%) 4ch;gap:12px;align-items:center}
+.hg-film-columns,.hg-film-row small,.hg-film-source,.hg-film-year,.hg-meta,.hg-catalog-body dt{font-size:15px;color:var(--p-mut)}
+.hg-film-columns{padding:8px 12px;border-bottom:1px solid var(--catalog-line)}
+.hg-catalog .hg-film-row{width:100%;background:transparent;color:var(--p-on);text-align:left;padding:9px;border-bottom:1px solid var(--catalog-line);border-inline-start:3px solid transparent}
+.hg-catalog .hg-film-row:hover{background:var(--p-s2)}
+.hg-catalog .hg-film-row[aria-pressed=true]{background:var(--p-tint);border-inline-start-color:var(--p-primary)}
+.hg-film-name{display:flex;align-items:center;gap:12px;min-width:0}
+.hg-film-name strong,.hg-film-name small{display:block;overflow-wrap:anywhere}.hg-film-name strong{font-size:19px;line-height:1.35}
+.hg-film-source,.hg-catalog-body{overflow-wrap:anywhere}.hg-thumb,.hg-catalog-cover{display:grid;place-items:center;overflow:hidden;background:var(--p-s2);color:var(--p-mut)}
+.hg-thumb{width:clamp(54px,7cqw,86px);aspect-ratio:1.6;flex:none;border-radius:5px}.hg-thumb img,.hg-catalog-cover img{width:100%;height:100%;object-fit:cover}
+.hg-film-detail{min-width:0;position:sticky;top:8px;border:1px solid var(--catalog-line);border-radius:12px;overflow:hidden;background:var(--p-s1)}
+.hg-catalog-cover{width:100%;aspect-ratio:2.15;font-size:32px}.hg-catalog-body{padding:16px 20px 20px}
+.hg-catalog .hg-film-detail .hg-catalog-body h2{font-size:clamp(23px,3cqw,32px);line-height:1.25;margin:0}.hg-catalog-body p{margin:9px 0}
+.hg-synopsis{color:var(--p-mut);font-size:16px;line-height:1.6;max-height:8em;overflow:auto}
+.hg-catalog-body dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 15px;padding-top:12px;margin:13px 0;border-top:1px solid var(--catalog-line)}
+.hg-catalog-body dd{margin:0}.hg-catalog .hg-open-film{gap:7px;background:var(--p-primary);color:var(--p-bg);border-radius:7px;padding:8px 12px;font-weight:650}
+@container(max-width:660px){
+  .hg-workbench{grid-template-columns:minmax(0,1fr);gap:16px}
+  .hg-film-detail{grid-row:1;position:static}.hg-catalog-cover{max-height:148px}.hg-catalog-body{padding:12px 15px}
+  .hg-catalog .hg-film-row,.hg-film-columns{grid-template-columns:minmax(0,1fr) 25%}.hg-film-year,.hg-film-columns>:last-child{display:none}
+}

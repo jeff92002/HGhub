@@ -23,19 +23,27 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   await page.getByRole("button", { name: /分頁影院甲 · 分類預設 · 0/ }).waitFor();
   assert.equal(await page.getByRole("heading",{name:"分頁短劇",exact:true}).count(),1);
   assert.equal(await page.getByRole("navigation",{name:"分類目錄"}).count(),0);
-  assert.deepEqual((await page.locator(".hg-grid .hpp-media-card p").allTextContents()).slice(0,4),[...names,...names]);
+  assert.deepEqual((await page.locator(".hg-film-row .hg-film-source").allTextContents()).slice(0,4),[...names,...names]);
+  const firstSource = await page.locator(".hg-film-row .hg-film-source").first().boundingBox();
+  const sourceHeader = await page.locator(".hg-film-columns span").nth(1).boundingBox();
+  assert(Math.abs(firstSource.x - sourceHeader.x) < 8, "Source values align with their column heading");
+  const secondRow = page.locator(".hg-film-row").nth(1);
+  await secondRow.click();
+  assert.equal(await page.locator(".hg-film-detail dd").first().innerText(), names[1], "Overlapping source IDs select the correct film");
+  assert.equal(await secondRow.getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator(".hg-film-detail").count(), 1);
   assert((await call(ids[1])).some(c => c.method === "catalog.list" && c.args.categoryId === "short-1"));
   await beta.click();
   await page.getByRole("button", { name: /分頁影院乙 · 分類預設 · 0/ }).waitFor({state:"detached"});
-  const scrollToBottom = async () => { await page.locator(".hpp-media-card:visible, .legacy-search-poster:visible").first().waitFor(); await page.locator(".hpp-more:visible").last().scrollIntoViewIfNeeded(); };
+  const scrollToBottom = async () => { await page.locator(".hg-film-row:visible, .hpp-media-card:visible, .legacy-search-poster:visible").first().waitFor(); await page.locator(".hpp-more:visible").last().scrollIntoViewIfNeeded(); };
   await scrollToBottom();
   await page.getByRole("alert").filter({ hasText: "虛構下一頁失敗" }).waitFor();
-  assert.equal(await page.locator(".hpp-media-card:visible").count(), 18, "Failed append retains the first page");
+  assert.equal(await page.locator(".hg-film-row:visible").count(), 18, "Failed append retains the first page");
   await page.getByRole("button", { name: "重試分類", exact: true }).click();
   await page.getByRole("button", { name: /分頁影院甲 · 分類預設 · 21/ }).waitFor();
   await scrollToBottom();
   await page.getByRole("alert").filter({ hasText: "重複分頁遊標" }).waitFor();
-  assert.equal(await page.locator(".hpp-media-card:visible").count(), 23, "All pages deduplicate IDs");
+  assert.equal(await page.locator(".hg-film-row:visible").count(), 23, "All pages deduplicate IDs");
   const catalogCalls = (await call(ids[0])).filter(c => c.method === "catalog.list");
   assert.equal(catalogCalls.filter(c => c.args.cursor === "opaque:second").length, 2);
   assert.equal(catalogCalls.filter(c => c.args.cursor === "opaque:third").length, 1);
@@ -85,6 +93,7 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   await scrollToBottom(); await page.getByRole("alert").filter({ hasText: "重複分頁遊標" }).waitFor();
   assert.equal(await page.locator(".hpp-media-card:visible").count(), 23);
   await rail.getByRole("button", { name: "分類", exact: true }).click();
+  await page.getByRole("button",{name:/^片源 · /}).click();
   assert.equal(await beta.getAttribute("aria-pressed"),"false");
   await page.getByRole("button", { name: /分頁影院甲 · 分類預設 · 0/ }).waitFor();
   assert.equal((await call(ids[0])).filter(c => c.method === "catalog.getCategories").length, metadataCalls, "Fulfilled category metadata is cached for the plugin revision");
@@ -101,14 +110,17 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   await page.evaluate(async code => { const {pluginCommand} = await import("/src/plugins/client.ts"); await pluginCommand("import",{code}); },expanded);
   await directory.getByRole("button",{name:"歷史",exact:true}).waitFor();
   await directory.getByRole("button",{name:"分頁短劇",exact:true}).click();
-  await page.waitForFunction(()=>new Set([...document.querySelectorAll(".hg-grid .hpp-media-card p")].map(el=>el.textContent)).size===2);
+  await page.waitForFunction(()=>new Set([...document.querySelectorAll(".hg-film-row .hg-film-source")].map(el=>el.textContent)).size===2);
   for (const width of [1180, 760, 390]) {
     await page.setViewportSize({width,height:820});
-    const navRect = await directory.boundingBox(), gridRect = await page.locator(".hg-grid").boundingBox();
+    const navRect = await directory.boundingBox(), gridRect = await page.locator(".hg-workbench").boundingBox();
     assert(navRect.y + navRect.height <= gridRect.y);
     assert(await directory.evaluate(row => row.scrollWidth > row.clientWidth &&
       new Set([...row.children].map(button => button.offsetTop)).size === 1), "Overflow stays on one line");
   }
+  const pane = await page.locator(".hg-film-detail").boundingBox();
+  assert(Math.abs((await page.locator(".hg-catalog-cover").boundingBox()).width - pane.width) <= 2, "Narrow cover fills the details pane");
+  assert(pane.y + pane.height <= (await page.locator(".hg-results").boundingBox()).y + 1, "Narrow screens place details above the list");
   const strip = await directory.boundingBox();
   const startX = strip.x + strip.width * 0.8, y = strip.y + strip.height / 2;
   await page.mouse.move(startX, y);
@@ -127,14 +139,14 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
       const row = document.querySelector(".hg-directory");
       const active = row.querySelector('[aria-pressed="true"]').getBoundingClientRect();
       const strip = row.getBoundingClientRect();
-      const grid = document.querySelector(".hg-grid").getBoundingClientRect();
+      const grid = document.querySelector(".hg-category-layout").getBoundingClientRect();
       return active.left >= strip.left - 1 && active.right <= strip.right + 1 &&
         Math.abs(strip.left-grid.left) <= 1 && Math.abs(strip.width-grid.width) <= 1;
     });
   }
   await page.setViewportSize({width:900,height:700});
   await directory.getByRole("button",{name:"分頁短劇",exact:true}).click();
-  await page.waitForFunction(()=>new Set([...document.querySelectorAll(".hg-grid .hpp-media-card p")].map(el=>el.textContent)).size===2);
+  await page.waitForFunction(()=>new Set([...document.querySelectorAll(".hg-film-row .hg-film-source")].map(el=>el.textContent)).size===2);
   await page.screenshot({path:join(output,"category-strip.png")});
   await page.setViewportSize({width:1180,height:820});
   await rail.getByRole("button", { name: "首頁", exact: true }).click();
