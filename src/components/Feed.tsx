@@ -70,6 +70,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   }, [active]);
   useEffect(() => { if (playIntent && active) videoRef.current?.play(); }, [playIntent]);
   useEffect(() => { setPanel(null); if (active) store.setClean(false); wake(); }, [mode]);
+  useEffect(() => { setControlsLocked(false); }, [mode, active]);
   /* 续播：拿到时长后再 seek 一次（只对进入时那一条生效） */
   const theater = store.theater;
   const setTheater = store.setTheater;
@@ -468,6 +469,12 @@ export default function Feed({media, position, active=true, preparing=false, err
     gesture.current = null;
   }, [playKey]);
 
+  const toggleEpisodes = () => setPanel(current => current === "episodes" ? null : "episodes");
+  const unlockControls = useCallback(() => { setControlsLocked(false); wake(); }, [wake]);
+  useEffect(() => {
+    if (!active || !controlsLocked) return;
+    return registerBackHandler(() => { unlockControls(); return true; }, 20);
+  }, [active, controlsLocked, unlockControls]);
   const lockControls = () => { setPanel(null); setControlsLocked(true); };
 
   /* 长按倍速 / 双指缩放 / 全屏期间禁止外层列表原生滚动 */
@@ -553,7 +560,7 @@ export default function Feed({media, position, active=true, preparing=false, err
       onTouchStart={onTouchStart} onTouchMove={onTouchMove} onTouchEnd={onTouchEnd} onTouchCancel={onTouchEnd}
       onPointerDown={onDown} onPointerMove={e => { if (isDesktop) wake(); else onMove(e); }}
       onPointerUp={e=>onUp(e,false)} onPointerCancel={e=>onUp(e,true)} onLostPointerCapture={e=>onUp(e,true)}>
-      <div className="absolute inset-0" inert={controlsLocked}>
+      <div className={`absolute inset-0${isDesktop && panel === "episodes" ? " hg-episodes-open" : ""}`} inert={controlsLocked}>
       {/* 氛圍背景（全屏時隱藏，避免透出封面底圖） */}
       {preview && !fs && (
         <div className="absolute inset-0 scale-110 blur-3xl opacity-25 pointer-events-none">
@@ -674,7 +681,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                           className="hg-chip-strong w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center pressable elev-1">
                           <ILockF size={17} />
                         </button>
-                        <button aria-label="選集" onClick={()=>setPanel("episodes")} className="hg-chip-strong w-9 h-9 rounded-full flex items-center justify-center"><IList size={18}/></button>
+                        <button aria-label="選集" aria-expanded={panel === "episodes"} onClick={toggleEpisodes} className="hg-chip-strong w-9 h-9 rounded-full flex items-center justify-center"><IList size={18}/></button>
                         <button aria-label="更多" onClick={()=>setPanel("more")} className="hg-chip-strong w-9 h-9 rounded-full flex items-center justify-center"><IMore size={18}/></button>
                         <button onClick={exitFs} aria-label="退出全屏"
                           className="hg-chip-strong w-9 h-9 rounded-full backdrop-blur-md flex items-center justify-center pressable elev-1">
@@ -817,7 +824,7 @@ export default function Feed({media, position, active=true, preparing=false, err
                 onMouseDown={e=>{if(isDesktop&&e.button===0&&!(e.target as HTMLElement).closest("button,input,select,a")){e.preventDefault();const win=getCurrentWindow();void (e.detail===2?win.toggleMaximize():win.startDragging()).catch(()=>{});}}}>
                 {onBack&&<button aria-label="返回" onClick={onBack}><IBack size={22}/></button>}
                 <div className="hg-watch-title"><h1>{title}</h1><p>{episodeLabel ? `${/^第/.test(episodeLabel)?episodeLabel:`第 ${episodeLabel} 集`}${episodeCount?` / 共 ${episodeCount} 集`:""}` : author}{qualityLabel ? ` · ${qualityLabel}` : ""}</p></div>
-                {!isDesktop&&<><button aria-label={muted?"取消靜音":"靜音"} onClick={()=>setMuted(v=>!v)}>{muted?<IVolMute size={23}/>:<IVol size={23}/>}</button>{panels.episodes&&<button aria-label="選集" onClick={()=>setPanel("episodes")}><IList size={24}/></button>}<button aria-label="更多" onClick={()=>setPanel("more")}><IMore size={24}/></button></>}
+                {!isDesktop&&<><button aria-label={muted?"取消靜音":"靜音"} onClick={()=>setMuted(v=>!v)}>{muted?<IVolMute size={23}/>:<IVol size={23}/>}</button>{panels.episodes&&<button aria-label="選集" aria-expanded={panel === "episodes"} onClick={toggleEpisodes}><IList size={24}/></button>}<button aria-label="更多" onClick={()=>setPanel("more")}><IMore size={24}/></button></>}
                 {isDesktop&&store.watching&&<PlaybackWindowActions/>}
               </header>}
             </section>
@@ -846,14 +853,14 @@ export default function Feed({media, position, active=true, preparing=false, err
           onTheater={undefined}
           onFullscreen={isDesktop ? toggleFull : enterFs}
           onNext={onNextEpisode} onPrevious={onPreviousEpisode}
-          mobile={!isDesktop} onEpisodes={panels.episodes?()=>setPanel("episodes"):undefined} onMore={()=>setPanel("more")}
+          mobile={!isDesktop} episodesOpen={panel === "episodes"} onEpisodes={panels.episodes ? toggleEpisodes : undefined} onMore={()=>setPanel("more")}
         />
       )}
 
       {isDesktop ? <div className={`desktop-dock-panel ${panel ? "is-open" : ""}`}><div className="desktop-dock-inner">{panelContent}</div></div> : <Sheet open={!!panel && active} z="z-[60]" onClose={() => setPanel(null)}><div role="dialog" aria-modal="true" aria-label="播放面板" className="hg-player-sheet flex flex-col">{panelContent}</div></Sheet>}
       </div>
       {hint&&<div role="status" className="absolute top-1/3 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-full bg-black/70 text-white text-xs pointer-events-none">{hint}</div>}
-      {controlsLocked && <PlaybackLock active={active} onUnlock={() => { setControlsLocked(false); wake(); }} />}
+      {controlsLocked && <PlaybackLock active={active} onUnlock={unlockControls} />}
     </div>
     </div>
   );

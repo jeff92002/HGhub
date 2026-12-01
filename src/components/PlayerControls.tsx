@@ -5,7 +5,7 @@ import { IPip, IHeart, IHeartF, IList, IMore, ICheck, ICompress, IExpand, ILockF
 
 type Props = {
   favorite?: boolean; onFavorite?: () => void;
-  mobile?: boolean; onEpisodes?: () => void; onMore?: () => void;
+  mobile?: boolean; episodesOpen?: boolean; onEpisodes?: () => void; onMore?: () => void;
   paused: boolean;
   time: number;
   duration: number;
@@ -36,7 +36,7 @@ type Props = {
 const clock = (s: number) => fmtTime(Math.max(0, s || 0)).padStart(5, "0");
 
 export default function PlayerControls({
-  favorite=false, onFavorite, mobile=false, onEpisodes, onMore, paused, time, duration, buffered = [], rate, muted, volume, theater = false, fullscreen = false,
+  favorite=false, onFavorite, mobile=false, episodesOpen=false, onEpisodes, onMore, paused, time, duration, buffered = [], rate, muted, volume, theater = false, fullscreen = false,
   visible = true, seekEnabled = true, seekKey, nextDisabled = false, nextTitle = "下一個", onToggle, onSeek, onSeekInteraction, onRate, onMute, onVolume, onPip, onLock, onTheater, onFullscreen, onNext, onPrevious,
 }: Props) {
   const [speedOpen, setSpeedOpen] = useState(false);
@@ -105,7 +105,7 @@ export default function PlayerControls({
         <button className="player-control" aria-label="畫中畫" data-tooltip="畫中畫" onClick={onPip}><IPip size={20}/></button>
         <button className="player-control" aria-label="鎖定播放控制" data-tooltip="鎖定播放控制" onClick={onLock}><ILockF size={18}/></button>
         {onFavorite&&<button className={`player-control ${favorite?"is-on":""}`} aria-label={favorite?"取消本地收藏":"本地收藏"} aria-pressed={favorite} data-tooltip={favorite?"取消收藏":"收藏"} onClick={onFavorite}>{favorite?<IHeartF size={20}/>:<IHeart size={20}/>}</button>}
-        {onEpisodes&&<button className="player-control" aria-label="選集" data-tooltip="選集 E" onClick={onEpisodes}><IList size={21}/></button>}
+        {onEpisodes&&<button className="player-control" aria-label="選集" aria-expanded={episodesOpen} data-tooltip="選集 E" onClick={onEpisodes}><IList size={21}/></button>}
         <button className="player-control" aria-label={fullscreen ? "退出全屏" : "全屏"} data-tooltip={fullscreen ? "退出全屏 Esc" : "全屏 F"} onClick={onFullscreen}>
           {fullscreen ? <ICompress size={19} strokeWidth={1.6} /> : <IExpand size={19} strokeWidth={1.6} />}
         </button>
