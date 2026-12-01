@@ -30,6 +30,9 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   const secondRow = page.locator(".hg-film-row").nth(1);
   await secondRow.click();
   const sheet = page.getByRole("dialog",{name:"作品詳情"});
+  assert.equal(await sheet.count(), 0, "Single click only selects the film");
+  assert.equal(await page.locator(".hg-film-detail dd").first().innerText(), names[1]);
+  await secondRow.dblclick();
   await sheet.waitFor();
   assert((await sheet.innerText()).includes(names[1]), "The row opens the selected provider’s episodes");
   await sheet.getByRole("button",{name:"關閉詳情"}).click();

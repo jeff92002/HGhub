@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useStore } from "../store";
 import { ISearch, IPlayF, IChevR } from "../icons";
 import { isMobile } from "../environment";
@@ -236,16 +236,28 @@ function CategoryGroup({ label, branches, preview, select, open, lanes, publish,
   }, [visible]);
   const active = branches.map(b => lanes.get(b.key));
   const busy = active.some(l => !l || l.busy);
+  function filmButton(card: Card): ButtonHTMLAttributes<HTMLButtonElement> {
+    const showEpisodes = () => open(card.plugin.meta.id, card.item.id);
+    return {
+      "aria-haspopup": "dialog", "aria-pressed": card === focused,
+      title: "按一下選取，按兩下選集與播放",
+      onClick: event => {
+        pick(card);
+        if (event.detail === 0) showEpisodes(); // Native keyboard or assistive activation.
+      },
+      onDoubleClick: showEpisodes,
+    };
+  }
   return <section className="hg-group" ref={section} aria-label={label}>
     <header><h2>{label}</h2>{preview && <button onClick={select} aria-label={"查看全部 · "+label}>查看全部 ›</button>}</header>
     {visible && branches.map(branch => <CategoryListing key={branch.key} branch={branch} preview={preview} publish={publish}/>)}
-    {grid ? <div className="hpp-cards hg-grid">{cards.map(({plugin,item,cover}) =>
-      <button className="hpp-media-card" key={JSON.stringify([plugin.meta.id,item.id])} onClick={() => open(plugin.meta.id,item.id)}>
-        <div className="hpp-poster">{cover ? <img src={cover} alt="" loading="lazy"/> : <span>{item.title.slice(0,2)}</span>}{item.badge && <small>{item.badge}</small>}</div>
-        <strong>{item.title}</strong><p>{plugin.meta.name}</p>
+    {grid ? <div className="hpp-cards hg-grid">{cards.map(card =>
+      <button className="hpp-media-card" key={cardKey(card)} {...filmButton(card)}>
+        <div className="hpp-poster">{card.cover ? <img src={card.cover} alt="" loading="lazy"/> : <span>{card.item.title.slice(0,2)}</span>}{card.item.badge && <small>{card.item.badge}</small>}</div>
+        <strong>{card.item.title}</strong><p>{card.plugin.meta.name}</p>
       </button>)}</div> : cards.length > 0 && <div className="hg-film-list">
       <div className="hg-film-columns" aria-hidden="true"><span>片名</span><span>片源</span><span>年份</span></div>
-      {cards.map(card => <button key={cardKey(card)} className="hg-film-row" aria-haspopup="dialog" title="選集與播放" aria-pressed={card === focused} onClick={() => pick(card)}>
+      {cards.map(card => <button key={cardKey(card)} className="hg-film-row" {...filmButton(card)}>
         <span className="hg-film-name"><span className="hg-thumb">{card.cover ? <img src={card.cover} alt="" loading="lazy"/> : card.item.title.slice(0,2)}</span>
           <span><strong>{card.item.title}</strong><small>{[card.item.badge || card.item.tags?.[0] || label, card.item.durationSec ? Math.ceil(card.item.durationSec/60) + " 分鐘" : undefined].filter(Boolean).join(" · ")}</small></span>
         </span><span className="hg-film-source">{card.plugin.meta.name}</span><span className="hg-film-year">{card.item.year || "—"}</span>
@@ -289,10 +301,6 @@ export default function PluginCategory({open,manage,openContent}: {open:OpenMedi
   const chosenCard = pickedGroup?.cards.find(card => cardKey(card) === picked?.id);
   const currentGroup = chosenCard ? pickedGroup : sections.find(group => group.cards.length);
   const focused = chosenCard || currentGroup?.cards[0];
-  const pick = (group:string, card:Card) => {
-    setPicked({group, id:cardKey(card)});
-    open(card.plugin.meta.id, card.item.id);
-  };
   return <div className={"hpp-page hpp-category-page refined-page hg-catalog"+(isMobile?" refined-mobile":"")}>
     <header className="hg-catalog-head"><h1>分類</h1><div className="hg-catalog-tools">
       {!!available.length && <button aria-expanded={sourcesOpen} onClick={() => setSourcesOpen(v => !v)}>片源 · {chosen.length}</button>}
@@ -311,7 +319,7 @@ export default function PluginCategory({open,manage,openContent}: {open:OpenMedi
         <div className="hg-results">{sections.map(({name,branches,cards}) =>
           <CategoryGroup key={JSON.stringify([name,!!selected])} label={labels.get(name)!} branches={branches}
             preview={!selected} select={() => select(name)} open={open} lanes={lanes} publish={publish} grid={grid}
-            cards={cards} focused={currentGroup?.name === name ? focused : undefined} pick={card => pick(name, card)}/>)}</div>
+            cards={cards} focused={currentGroup?.name === name ? focused : undefined} pick={card => setPicked({group:name, id:cardKey(card)})}/>)}</div>
         {!grid && focused && currentGroup && <CatalogDetails key={JSON.stringify([pluginKey(focused.plugin),focused.item.id])}
           card={focused} label={labels.get(currentGroup.name)!} open={open}/>}
       </div>

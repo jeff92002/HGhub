@@ -67,6 +67,12 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   await page.locator('.hpp-cards .hpp-poster img').first().waitFor();
   const grid=await page.locator('.hpp-cards').evaluate(el=>({columns:getComputedStyle(el).gridTemplateColumns.split(' ').length,width:el.getBoundingClientRect().width,card:el.firstElementChild.getBoundingClientRect().width,poster:el.querySelector('.hpp-poster').getBoundingClientRect().width}));
   assert.equal(grid.columns,5);assert(Math.abs(grid.card-grid.poster)<1);assert(Math.abs(grid.card-(grid.width-56)/5)<1);
+  const poster = page.locator('.hg-grid .hpp-media-card').first();
+  const episodes = page.getByRole('dialog',{name:'作品詳情'});
+  await poster.click();
+  assert.equal(await episodes.count(), 0);
+  await poster.dblclick();
+  await episodes.getByRole('button',{name:'關閉詳情'}).click();
   await page.screenshot({path:join(output,'preferences-grid.png')});
   await page.setViewportSize({width:3840,height:1400});
   assert((await page.locator('.hpp-cards .hpp-media-card').first().boundingBox()).width<=220.1);

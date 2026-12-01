@@ -38,6 +38,8 @@
 .hg-catalog .hg-group header button {font-size:17px;color:var(--p-primary);background:transparent}
 .hg-catalog .hg-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:16px}
 .hg-catalog .hg-grid .hpp-media-card strong {display:block;font-size:20px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+.hg-film-row,.hg-grid .hpp-media-card{touch-action:manipulation}
+.hg-grid .hpp-media-card[aria-pressed=true]{outline:2px solid var(--p-primary);outline-offset:-2px}
 .hg-catalog .hg-grid .hpp-media-card p {font-size:16px;line-height:1.45;white-space:normal}
 .hg-catalog .hg-list-controls:not(:empty) {margin:8px 0 12px;font-size:16px}
 .hg-catalog .hg-options summary {padding:6px 0}

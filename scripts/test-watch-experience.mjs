@@ -108,7 +108,7 @@ export async function testWatchExperience({ page, browser, dispatch, base, ui, r
   await page.locator(".mode-preview").waitFor();
   assert.equal(await details(page).count(), 0, "exit returns directly to home");
   await page.getByRole("navigation", { name: "主導航" }).getByRole("button", { name: "分類", exact: true }).click();
-  await page.locator(".hg-film-row").first().click();
+  await page.locator(".hg-film-row").first().dblclick();
   await details(page).waitFor();
   assert.equal(await page.locator("video:visible").count(), 0, "category opens details without autoplay");
   assert(await page.locator(".mode-preview video").evaluate(v => v.paused), "retained homepage video pauses while browsing");
@@ -186,6 +186,7 @@ export async function testWatchExperience({ page, browser, dispatch, base, ui, r
   await mobile.locator(".hg-tabbar").waitFor();
   await button(mobile.locator(".hg-tabbar"), "分類").click();
   await mobile.locator(".hg-film-row").first().click();
+  await button(mobile, "查看分集與播放").click();
   await details(mobile).waitFor();
   assert.equal(await mobile.locator("video:visible").count(), 0);
   assert(await mobile.locator(".mode-preview video").evaluate(v => v.paused));
