@@ -58,10 +58,8 @@ try {
     await main.getByRole("region",{name:"YouTube 播放器"}).getByRole("button",{name:"返回"}).click();
     await main.getByLabel("搜尋所有插件").waitFor();
     const rail=main.getByRole("navigation",{name:"主導航"});
-    const protection=main.getByText("域名防護與連線紀錄",{exact:true});
     const panel=main.locator(".domain-panel");
     await rail.getByRole("button",{name:"設定",exact:true}).click();
-    await protection.click();
     await panel.getByLabel("黑名單",{exact:true}).fill("youtube-nocookie.com");
     await panel.getByRole("button",{name:"儲存域名設定"}).click();
     await panel.getByRole("status").waitFor();

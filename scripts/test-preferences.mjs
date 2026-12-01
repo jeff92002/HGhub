@@ -14,8 +14,21 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   const rail=page.getByRole('navigation',{name:'主導航'});
   const settings=()=>rail.getByRole('button',{name:'設定',exact:true}).click();
   await settings();
-  await page.getByText('域名防護與連線紀錄',{exact:true}).click();
-  const guard=page.locator('.domain-panel');
+  const guard=page.getByRole('region',{name:'域名防護與連線紀錄'});
+  const normalSize=page.viewportSize();
+  for (const size of [normalSize,{width:480,height:760}]) {
+    await page.setViewportSize(size);
+    const buttons=guard.getByRole('button');
+    await buttons.first().waitFor();
+    assert.equal(await buttons.count(),6);
+    const allVisible=await buttons.evaluateAll(items=>items.every(button=>{
+      const bounds=button.getBoundingClientRect();
+      return bounds.width>0 && bounds.height>=40 && bounds.right<=window.innerWidth &&
+        bounds.left>=0 && parseFloat(getComputedStyle(button).borderTopWidth)>=1;
+    }));
+    assert(allVisible,'Domain controls stay expanded, bordered and within the window');
+  }
+  await page.setViewportSize(normalSize);
   await guard.getByLabel('黑名單',{exact:true}).fill('example.org');
   await guard.getByLabel('只允許白名單連線').check();
   await guard.getByLabel('白名單',{exact:true}).fill('127.0.0.1');
@@ -23,7 +36,6 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   await guard.getByText(/已儲存/).waitFor();
   const rules=await dispatch({action:'domains.get',params:{}});
   assert.deepEqual(rules.value,{blacklist:['example.org'],whitelist:['127.0.0.1'],whitelistOnly:true});
-  await page.getByText('域名防護與連線紀錄',{exact:true}).click();
   const heading = page.getByRole('heading',{name:'設定',exact:true});
   const headingSize = () => heading.evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
   const standard = await headingSize();
@@ -77,16 +89,16 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   await settings();
   assert(reported(), 'opted-in source receives playback events');
   await consent.click();
-  await page.getByText('域名防護與連線紀錄',{exact:true}).click();
   await guard.getByRole('button',{name:'重新整理紀錄'}).click();
   await guard.locator('li').filter({hasText:'fixture.preferences'}).filter({hasText:'127.0.0.1'}).first().waitFor();
+  await guard.screenshot({path:join(output,'domain-buttons.png'),animations:'disabled'});
   await guard.getByRole('button',{name:'封鎖紀錄'}).click();
+  assert.equal(await guard.getByRole('button',{name:'封鎖紀錄'}).getAttribute('aria-pressed'),'true');
   const rows = await dispatch({action:'connections.recent',params:{id:'fixture.preferences'}});
   assert(rows.ok && rows.value.some(c=>c.purpose==='影音' && c.domain==='127.0.0.1'));
   assert(rows.value.every(c=>Object.keys(c).sort().join(',')==='at,domain,purpose'));
   await guard.getByRole('button',{name:'清空網絡紀錄'}).click();
   await guard.getByText('暫無紀錄。').waitFor();
-  await page.getByText('域名防護與連線紀錄',{exact:true}).click();
   await page.getByRole('button',{name:/首頁播放片源/}).click();
   await page.getByRole('button',{name:'清空選擇',exact:true}).click();
   await page.getByRole('button',{name:'保存選擇',exact:true}).click();
