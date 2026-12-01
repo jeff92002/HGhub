@@ -11,16 +11,22 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
     assert(r.ok, JSON.stringify(r)); return JSON.parse(r.value.message);
   };
   for (let i = 0; i < ids.length; i++) {
-    const result = await dispatch({ action: "import", params: { code: template.replaceAll("__PLUGIN_ID__", ids[i]).replaceAll("__PLUGIN_NAME__", names[i]) } });
+    const result = await dispatch({ action: "import", params: { code: template.replaceAll("__PLUGIN_ID__", ids[i]).replaceAll("__PLUGIN_NAME__", names[i]).replace('id: "short"', `id: "short-${i}"`) } });
     assert(result.ok && result.value.status === "ready", JSON.stringify(result));
   }
   await page.reload();
   await selectCategorySource(page,names[0]);
   const tabs = page.getByRole("navigation", {name:"分類片源"});
   for (const name of names) await tabs.getByRole("button", { name, exact: true }).waitFor();
-  await tabs.getByRole("button", { name: names[0], exact: true }).click();
+  const beta = tabs.getByRole("button", { name:names[1], exact:true });
+  await page.getByRole("button", { name: /分頁影院乙 · 分類預設 · 0/ }).waitFor();
   await page.getByRole("button", { name: /分頁影院甲 · 分類預設 · 0/ }).waitFor();
-  await page.locator(".legacy-category-heading").first().click();
+  assert.equal(await page.getByRole("heading",{name:"分頁短劇",exact:true}).count(),1);
+  assert.equal(await page.getByRole("navigation",{name:"分類目錄"}).count(),0);
+  assert.deepEqual((await page.locator(".hg-grid .hpp-media-card p").allTextContents()).slice(0,4),[...names,...names]);
+  assert((await call(ids[1])).some(c => c.method === "catalog.list" && c.args.categoryId === "short-1"));
+  await beta.click();
+  await page.getByRole("button", { name: /分頁影院乙 · 分類預設 · 0/ }).waitFor({state:"detached"});
   const scrollToBottom = async () => { await page.locator(".hpp-media-card:visible, .legacy-search-poster:visible").first().waitFor(); await page.locator(".hpp-more:visible").last().scrollIntoViewIfNeeded(); };
   await scrollToBottom();
   await page.getByRole("alert").filter({ hasText: "虛構下一頁失敗" }).waitFor();
@@ -33,6 +39,7 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   const catalogCalls = (await call(ids[0])).filter(c => c.method === "catalog.list");
   assert.equal(catalogCalls.filter(c => c.args.cursor === "opaque:second").length, 2);
   assert.equal(catalogCalls.filter(c => c.args.cursor === "opaque:third").length, 1);
+  await page.locator(".hg-options summary").first().click();
   await page.getByLabel("分類排序", { exact: true }).selectOption("slow");
   await page.getByLabel("分類排序", { exact: true }).selectOption("fast");
   await page.getByRole("button", { name: /分類fast · 0/ }).waitFor();
@@ -78,15 +85,32 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   await scrollToBottom(); await page.getByRole("alert").filter({ hasText: "重複分頁遊標" }).waitFor();
   assert.equal(await page.locator(".hpp-media-card:visible").count(), 23);
   await rail.getByRole("button", { name: "分類", exact: true }).click();
-  await tabs.getByRole("button", { name: names[0], exact: true }).click();
+  assert.equal(await beta.getAttribute("aria-pressed"),"false");
   await page.getByRole("button", { name: /分頁影院甲 · 分類預設 · 0/ }).waitFor();
   assert.equal((await call(ids[0])).filter(c => c.method === "catalog.getCategories").length, metadataCalls, "Fulfilled category metadata is cached for the plugin revision");
   const revised = template.replaceAll("__PLUGIN_ID__", ids[0]).replaceAll("__PLUGIN_NAME__", names[0]).replace("分頁短劇", "修訂後的分類");
   await page.evaluate(async code => { const { pluginCommand } = await import("/src/plugins/client.ts"); await pluginCommand("import", { code }); }, revised);
-  await page.locator(".legacy-category-heading").filter({hasText:"修訂後的分類"}).waitFor();
+  await page.getByRole("heading",{name:"修訂後的分類",exact:true}).waitFor();
   assert((await call(ids[0])).filter(c => c.method === "catalog.getCategories").length > metadataCalls, "Same-version replacement invalidates category metadata");
+  const directory = page.getByRole("navigation", { name:"分類目錄" });
+  await beta.click();
+  await page.waitForFunction(() => document.querySelectorAll('.hg-directory button').length === 3);
+  assert(!await page.locator('.hg-category-layout').evaluate(el => el.classList.contains('hg-side')));
+  const longNames = Array.from({length:14},(_,i)=>({id:'cat-'+i,label:'測試分類 '+i}));
+  const expanded = revised.replace('id: "short", label: "修訂後的分類"', 'id: "short", label: "分頁短劇"')
+    .replace('label: "快速排序" }] }];', 'label: "快速排序" }] }, ...'+JSON.stringify(longNames)+'];');
+  await page.evaluate(async code => { const {pluginCommand} = await import("/src/plugins/client.ts"); await pluginCommand("import",{code}); },expanded);
+  await directory.getByRole("button",{name:"測試分類 13",exact:true}).waitFor();
+  await page.locator(".hg-category-layout.hg-side").waitFor();
+  await directory.getByRole("button",{name:"分頁短劇",exact:true}).click();
+  await page.waitForFunction(()=>new Set([...document.querySelectorAll(".hg-grid .hpp-media-card p")].map(el=>el.textContent)).size===2);
+  const navRect=await directory.boundingBox(), gridRect=await page.locator(".hg-grid").boundingBox();
+  assert(navRect.x+navRect.width<=gridRect.x, "Shared results appear to the right of an overflowing directory");
+  await page.setViewportSize({width:390,height:844});
+  await page.waitForFunction(()=>document.querySelector(".hg-directory").getBoundingClientRect().bottom<=document.querySelector(".hg-grid").getBoundingClientRect().top);
+  await page.setViewportSize({width:1180,height:820});
   await rail.getByRole("button", { name: "首頁", exact: true }).click();
   for (const id of ids) assert((await dispatch({ action: "remove", params: { id } })).ok);
   await page.reload();
-  report.passed.push("Category provider tabs, category preview/drilldown, recommendation refresh preserving existing content, viewport pagination with failed-cursor retry, ID deduplication, repeated-cursor termination, filter/query cancellation and independent multi-source search all use production UI");
+  report.passed.push("Shared category directory, independent source IDs, interleaved cards, adaptive directory and mobile reflow, recommendation refresh preserving existing content, viewport pagination with failed-cursor retry, ID deduplication, repeated-cursor termination, filter/query cancellation and independent multi-source search all use production UI");
 }

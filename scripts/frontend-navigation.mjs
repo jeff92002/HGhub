@@ -1,6 +1,7 @@
 export async function selectCategorySource(page, name) {
   await page.getByRole("navigation", { name: "主導航" }).getByRole("button", { name: "分類", exact: true }).click();
-  await page.getByRole("navigation", { name: "分類片源" }).getByRole("button", { name, exact: true }).click();
+  const source = page.getByRole("navigation", { name: "分類片源" }).getByRole("button", { name, exact: true });
+  if (await source.getAttribute("aria-pressed") !== "true") await source.click();
 }
 export async function openRecommendations(page, name) {
   await selectCategorySource(page, name);

@@ -233,7 +233,7 @@ try {
   assert(Object.values(libraryData.entries).some(e => e.favorite && e.tracking));
   await rail.getByRole("button", { name: "分類", exact: true }).click();
   await page.getByRole("button", { name: /分類中的虛構短劇/ }).waitFor();
-  await page.locator('.legacy-category-heading').first().click();
+  await page.locator('.hg-options summary').first().click();
   await page.getByLabel("2026", { exact: true }).check();
   await page.getByRole("button", { name: /篩選後的虛構短劇/ }).waitFor();
   await page.getByLabel("分類排序", { exact: true }).selectOption("latest");

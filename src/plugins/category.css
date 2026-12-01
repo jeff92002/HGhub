@@ -1,0 +1,39 @@
+.hg-catalog .hg-catalog-head {padding:calc(var(--sat,0px) + 14px) 24px 8px}
+.hg-catalog .hg-catalog-head h1 {font-size:30px;font-weight:700}
+.hg-sources {display:flex;flex:0 0 auto;gap:8px;padding:4px 24px 12px;overflow-x:auto}
+.hg-catalog .hg-sources button,.hg-catalog .hg-directory button,.hg-measure span {
+  font:inherit;font-size:18px;font-weight:550;line-height:1.4;padding:8px 12px;
+  border:0;border-radius:var(--r-sm);background:var(--p-s1);white-space:nowrap;flex:none
+}
+.hg-catalog .hg-sources button[aria-pressed=true],.hg-catalog .hg-directory button[aria-pressed=true] {
+  color:var(--p-primary);background:var(--p-tint)
+}
+.hg-category-layout {position:relative;min-width:0}
+.hg-directory,.hg-measure>div {display:flex;gap:8px}
+.hg-measure {position:absolute;inset:0 0 auto;height:0;overflow:hidden;visibility:hidden;pointer-events:none}
+.hg-measure>div {width:max-content}
+.hg-catalog .hg-directory button,.hg-measure span {font-size:20px}
+.hg-directory {flex-wrap:wrap;margin-bottom:14px}
+.hg-results {min-width:0}
+@media(min-width:700px) {
+  .hg-category-layout.hg-side {display:grid;grid-template-columns:clamp(145px,22%,208px) minmax(0,1fr);gap:20px}
+  .hg-side .hg-directory {position:sticky;top:0;align-self:start;max-height:65vh;overflow-y:auto;flex-direction:column;flex-wrap:nowrap}
+  .hg-catalog .hg-side .hg-directory button {white-space:normal;overflow-wrap:anywhere;text-align:start}
+}
+.hg-catalog .hg-group {margin:0 0 24px}
+.hg-group>header {display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.hg-catalog .hg-group h2 {margin:0;font-size:24px;line-height:1.35}
+.hg-catalog .hg-group header button {font-size:17px;color:var(--p-primary);background:transparent}
+.hg-catalog .hg-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,160px),1fr));gap:16px}
+.hg-catalog .hg-grid .hpp-media-card strong {display:block;font-size:20px;line-height:1.35;white-space:normal;overflow-wrap:anywhere}
+.hg-catalog .hg-grid .hpp-media-card p {font-size:16px;line-height:1.45;white-space:normal}
+.hg-catalog .hg-list-controls:not(:empty) {margin:8px 0 12px;font-size:16px}
+.hg-catalog .hg-options summary {padding:6px 0}
+.hg-catalog .hg-group .browse-filters label,.hg-catalog .hg-group select {font-size:16px}
+@media(max-width:699px) {
+  .hg-catalog .hg-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .hg-catalog .hg-directory button {max-width:100%;white-space:normal;overflow-wrap:anywhere}
+  .hg-catalog .hg-sources {padding-inline:16px}
+}
+
+.hg-placeholder {min-height:160px}
