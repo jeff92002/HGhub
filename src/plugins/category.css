@@ -75,6 +75,7 @@
 .hg-film-detail{min-width:0;position:sticky;top:8px;border:1px solid var(--catalog-line);border-radius:12px;overflow:hidden;background:var(--p-s1)}
 .hg-catalog-cover{--cover-max-height:64vh;container-type:inline-size;width:100%;grid-template-columns:minmax(0,1fr);font-size:32px;background:var(--p-bg)}
 .hg-catalog-cover img{display:block;width:100%;height:auto;min-height:min(56.25cqw,var(--cover-max-height));max-height:var(--cover-max-height);object-fit:contain}
+.hg-catalog-cover img.hg-wide-backdrop{object-fit:fill}
 .hg-catalog-cover>span{width:100%;aspect-ratio:16/9;display:grid;place-items:center;background:var(--p-s2)}
 .hg-catalog-body{padding:16px 20px 20px}
 .hg-catalog .hg-film-detail .hg-catalog-body h2{font-size:clamp(23px,3cqw,32px);line-height:1.25;margin:0}.hg-catalog-body p{margin:9px 0}

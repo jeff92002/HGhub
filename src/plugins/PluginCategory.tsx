@@ -210,7 +210,9 @@ function CatalogDetails({card, label, open}: {card: Card; label: string; open: O
   const picture = backdrop || cover;
   const duration = media.durationSec ? Math.ceil(media.durationSec / 60) + " 分鐘" : undefined;
   return <aside className="hg-film-detail" aria-label="所選影片詳情">
-    <div className="hg-catalog-cover">{picture ? <img src={picture} alt=""/> : <span>{media.title.slice(0,2)}</span>}</div>
+    <div className="hg-catalog-cover">{picture ? <img key={picture} src={picture} alt="" onLoad={({currentTarget: img}) => {
+      img.classList.toggle("hg-wide-backdrop", img.naturalWidth / img.naturalHeight > 16 / 9);
+    }}/> : <span>{media.title.slice(0,2)}</span>}</div>
     <div className="hg-catalog-body"><h2>{media.title}</h2><p className="hg-meta">{[media.tags?.[0] || label, media.year, duration].filter(Boolean).join(" · ")}</p>
       {media.description && <p className="hg-synopsis">{media.description}</p>}
       <dl><dt>片源</dt><dd>{plugin.meta.name}</dd>{!!media.episodeCount && <><dt>集數</dt><dd>{media.episodeCount} 集</dd></>}</dl>
