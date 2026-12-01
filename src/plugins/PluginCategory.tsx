@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { isMobile } from "../environment";
 import { EmptySources, FilterControls, Notice, type OpenMedia } from "./BrowsePages";
 import { useHost } from "./HostContext";
@@ -41,23 +41,58 @@ function CategoryTree({ plugin, publish }: {
   return error ? <div><Notice error={plugin.meta.name + " · " + error}/><button onClick={() => retry(n => n + 1)}>重試分類目錄</button></div> : null;
 }
 
+function ScrollableCategoryRow({ label, className, children }: {
+  label: string; className: string; children: ReactNode;
+}) {
+  const drag = useRef<{ id: number; x: number; left: number } | null>(null);
+  const dragged = useRef(false);
+  return <nav aria-label={label} className={className}
+    onPointerDown={event => {
+      dragged.current = false;
+      const row = event.currentTarget;
+      if (event.pointerType !== "mouse" || event.button !== 0 || row.scrollWidth <= row.clientWidth) return;
+      if (event.clientY >= row.getBoundingClientRect().top + row.clientHeight) return;
+      drag.current = { id: event.pointerId, x: event.clientX, left: row.scrollLeft };
+      (event.target as Element).setPointerCapture(event.pointerId);
+    }}
+    onPointerMove={event => {
+      const start = drag.current;
+      if (!start || start.id !== event.pointerId) return;
+      const distance = event.clientX - start.x;
+      if (!dragged.current && Math.abs(distance) < 5) return;
+      dragged.current = true;
+      event.currentTarget.scrollLeft = start.left - distance;
+    }}
+    onLostPointerCapture={() => { drag.current = null; }}
+    onClickCapture={event => {
+      if (dragged.current && event.detail > 0) event.stopPropagation();
+    }}
+  >{children}</nav>;
+}
+
 function CategoryDirectory({ labels, selected, select }: {
   labels: Map<string, string>; selected: string; select: (name: string) => void;
 }) {
-  const holder = useRef<HTMLDivElement>(null), measure = useRef<HTMLDivElement>(null);
+  const active = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
-    const row = holder.current!, probe = measure.current!;
-    const update = () => { row.parentElement!.classList.toggle("hg-side", probe.offsetWidth > row.clientWidth); };
-    const observer = new ResizeObserver(update);
-    observer.observe(row); observer.observe(probe); update();
-    return () => { observer.disconnect(); row.parentElement?.classList.remove("hg-side"); };
-  }, []);
+    const button = active.current;
+    if (!button) return;
+    const row = button.parentElement!;
+    const reveal = () => {
+      const item = button.getBoundingClientRect(), bounds = row.getBoundingClientRect();
+      if (item.left < bounds.left) row.scrollLeft += item.left - bounds.left;
+      else if (item.right > bounds.right) row.scrollLeft += Math.min(item.left - bounds.left, item.right - bounds.right);
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(row);
+    return () => observer.disconnect();
+  }, [selected]);
   const items = [["", labels.has("全部") ? "全部概覽" : "全部"], ...labels];
-  return <>
-    <div className="hg-measure" ref={holder} aria-hidden="true"><div ref={measure}>{items.map(([key,label]) => <span key={key}>{label}</span>)}</div></div>
-    <nav className="hg-directory" aria-label="分類目錄">{items.map(([key,label]) =>
-      <button key={key} aria-pressed={selected === key} onClick={() => select(key)}>{label}</button>)}</nav>
-  </>;
+  return <ScrollableCategoryRow className="hg-directory" label="分類目錄">
+    {items.map(([key,label]) => <button key={key} ref={selected === key ? active : undefined}
+      aria-pressed={selected === key} onClick={() => select(key)}>{label}</button>)}
+  </ScrollableCategoryRow>;
 }
 
 function CategoryListing({ branch, preview, publish }: { branch: Branch; preview: boolean; publish: Publish }) {
@@ -167,17 +202,17 @@ export default function PluginCategory({open,manage,openContent}: {open:OpenMedi
   const toggle = (id:string) => setPrefs({excludedCategoryIds:prefs.excludedCategoryIds.includes(id) ? prefs.excludedCategoryIds.filter(x => x !== id) : [...prefs.excludedCategoryIds,id]});
   return <div className={"hpp-page hpp-category-page refined-page hg-catalog"+(isMobile?" refined-mobile":"")}>
     <header className="hg-catalog-head"><h1>分類</h1></header>
-    <nav className="hg-sources" aria-label="分類片源">{available.map(p => <button key={p.meta.id} aria-pressed={!prefs.excludedCategoryIds.includes(p.meta.id)} onClick={() => toggle(p.meta.id)}>
-      <span aria-hidden="true">{prefs.excludedCategoryIds.includes(p.meta.id) ? "□" : "✓"}</span> {p.meta.name}</button>)}</nav>
+    <ScrollableCategoryRow className="hg-sources" label="分類片源">{available.map(p => <button key={p.meta.id} aria-pressed={!prefs.excludedCategoryIds.includes(p.meta.id)} onClick={() => toggle(p.meta.id)}>
+      <span aria-hidden="true">{prefs.excludedCategoryIds.includes(p.meta.id) ? "□" : "✓"}</span> {p.meta.name}</button>)}</ScrollableCategoryRow>
     <div className="hpp-scroll"><div className="hpp-content">
       {!available.length ? <EmptySources manage={manage}/> : !chosen.length && <p>請選擇要顯示的片源。</p>}
       {catalogs.map(p => <CategoryTree key={pluginKey(p)} plugin={p} publish={publish}/>)}
       {catalogs.length > 0 && !labels.size && catalogs.every(p => trees.has(pluginKey(p))) && <p>片源暫未提供分類。</p>}
       {catalogs.some(p => !trees.has(pluginKey(p))) && !labels.size && <span className="sr-only">正在讀取分類目錄</span>}
+      {labels.size > 1 && <CategoryDirectory labels={labels} selected={selected} select={select}/>}
       {chosen.filter(p => entries.some(([,method]) => p.methods.includes(method))).map(p => <nav className="hpp-content-entries" key={p.meta.id} aria-label={p.meta.name+"其他內容"}>{entries.filter(([,method]) => p.methods.includes(method)).map(([kind,,label]) =>
         <button key={kind} aria-label={label+" · "+p.meta.name} onClick={() => openContent(kind,p.meta.id)}><strong>{label}</strong><small>{p.meta.name}</small></button>)}</nav>)}
       <div className="hg-category-layout">
-        {labels.size > 1 && <CategoryDirectory labels={labels} selected={selected} select={select}/>}
         <div className="hg-results">{[...groups].filter(([name]) => !selected || selected === name).map(([name,branches]) =>
           <CategoryGroup key={JSON.stringify([name,!!selected])} label={labels.get(name)!} branches={branches} preview={!selected} select={() => select(name)} open={open}/>)}</div>
       </div>

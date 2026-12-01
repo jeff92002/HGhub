@@ -95,22 +95,50 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   const directory = page.getByRole("navigation", { name:"分類目錄" });
   await beta.click();
   await page.waitForFunction(() => document.querySelectorAll('.hg-directory button').length === 3);
-  assert(!await page.locator('.hg-category-layout').evaluate(el => el.classList.contains('hg-side')));
-  const longNames = Array.from({length:14},(_,i)=>({id:'cat-'+i,label:'測試分類 '+i}));
+  const longNames = ['電影','電視劇','動漫','綜藝','音樂','紀錄片','體育','旅遊','遊戲','生活','科技','美食','親子','歷史'].map((label,i)=>({id:'cat-'+i,label}));
   const expanded = revised.replace('id: "short", label: "修訂後的分類"', 'id: "short", label: "分頁短劇"')
     .replace('label: "快速排序" }] }];', 'label: "快速排序" }] }, ...'+JSON.stringify(longNames)+'];');
   await page.evaluate(async code => { const {pluginCommand} = await import("/src/plugins/client.ts"); await pluginCommand("import",{code}); },expanded);
-  await directory.getByRole("button",{name:"測試分類 13",exact:true}).waitFor();
-  await page.locator(".hg-category-layout.hg-side").waitFor();
+  await directory.getByRole("button",{name:"歷史",exact:true}).waitFor();
   await directory.getByRole("button",{name:"分頁短劇",exact:true}).click();
   await page.waitForFunction(()=>new Set([...document.querySelectorAll(".hg-grid .hpp-media-card p")].map(el=>el.textContent)).size===2);
-  const navRect=await directory.boundingBox(), gridRect=await page.locator(".hg-grid").boundingBox();
-  assert(navRect.x+navRect.width<=gridRect.x, "Shared results appear to the right of an overflowing directory");
-  await page.setViewportSize({width:390,height:844});
-  await page.waitForFunction(()=>document.querySelector(".hg-directory").getBoundingClientRect().bottom<=document.querySelector(".hg-grid").getBoundingClientRect().top);
+  for (const width of [1180, 760, 390]) {
+    await page.setViewportSize({width,height:820});
+    const navRect = await directory.boundingBox(), gridRect = await page.locator(".hg-grid").boundingBox();
+    assert(navRect.y + navRect.height <= gridRect.y);
+    assert(await directory.evaluate(row => row.scrollWidth > row.clientWidth &&
+      new Set([...row.children].map(button => button.offsetTop)).size === 1), "Overflow stays on one line");
+  }
+  const strip = await directory.boundingBox();
+  const startX = strip.x + strip.width * 0.8, y = strip.y + strip.height / 2;
+  await page.mouse.move(startX, y);
+  await page.mouse.down();
+  await page.mouse.move(startX - strip.width * 0.6, y, {steps:8});
+  await page.mouse.up();
+  assert(await directory.evaluate(row => row.scrollLeft > 60), "Dragging the strip reveals later categories");
+  assert.equal(await directory.getByRole("button",{name:"分頁短劇",exact:true}).getAttribute("aria-pressed"), "true", "Dragging leaves the active category selected");
+  const lastCategory = directory.getByRole("button",{name:"歷史",exact:true});
+  await lastCategory.focus();
+  await page.keyboard.press("Enter");
+  assert.equal(await lastCategory.getAttribute("aria-pressed"), "true");
+  for (const width of [1560, 610, 1600]) {
+    await page.setViewportSize({width,height:820});
+    await page.waitForFunction(() => {
+      const row = document.querySelector(".hg-directory");
+      const active = row.querySelector('[aria-pressed="true"]').getBoundingClientRect();
+      const strip = row.getBoundingClientRect();
+      const grid = document.querySelector(".hg-grid").getBoundingClientRect();
+      return active.left >= strip.left - 1 && active.right <= strip.right + 1 &&
+        Math.abs(strip.left-grid.left) <= 1 && Math.abs(strip.width-grid.width) <= 1;
+    });
+  }
+  await page.setViewportSize({width:900,height:700});
+  await directory.getByRole("button",{name:"分頁短劇",exact:true}).click();
+  await page.waitForFunction(()=>new Set([...document.querySelectorAll(".hg-grid .hpp-media-card p")].map(el=>el.textContent)).size===2);
+  await page.screenshot({path:join(output,"category-strip.png")});
   await page.setViewportSize({width:1180,height:820});
   await rail.getByRole("button", { name: "首頁", exact: true }).click();
   for (const id of ids) assert((await dispatch({ action: "remove", params: { id } })).ok);
   await page.reload();
-  report.passed.push("Shared category directory, independent source IDs, interleaved cards, adaptive directory and mobile reflow, recommendation refresh preserving existing content, viewport pagination with failed-cursor retry, ID deduplication, repeated-cursor termination, filter/query cancellation and independent multi-source search all use production UI");
+  report.passed.push("Shared category directory, independent source IDs, interleaved cards, single-line desktop and mobile category strip with mouse dragging and keyboard selection, recommendation refresh preserving existing content, viewport pagination with failed-cursor retry, ID deduplication, repeated-cursor termination, filter/query cancellation and independent multi-source search all use production UI");
 }
