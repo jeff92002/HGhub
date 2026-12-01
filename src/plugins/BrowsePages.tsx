@@ -1,4 +1,6 @@
-import { isMobile } from "../environment";
+import { useStore } from "../store";
+import { youtubeVideoId } from "../youtube";
+import { isMobile, platform } from "../environment";
 import { useId, useEffect, useRef, useState } from "react";
 import { useHost } from "./HostContext";
 import { pluginError, type InstalledPlugin } from "./client";
@@ -43,6 +45,8 @@ export function FilterControls({filters,values,change}:{filters:Filter[];values:
 }
 export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   const {sources,prefs}=useHost(),request=usePluginRequests(),metadata=usePluginRequests(),suggestRequest=usePluginRequests(),[query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[pages,setPages]=useState<Record<string,Page<MediaItem>>>({}),[errors,setErrors]=useState<Record<string,string>>({}),[busy,setBusy]=useState<Record<string,boolean>>({}),[tab,setTab]=useState("all"),[choice,setChoice]=useState<SearchHit[]|null>(null),[suggest,setSuggest]=useState<string[]>([]),[trending,setTrending]=useState<Record<string,string[]>>({}),[filters,setFilters]=useState<Filter[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),epoch=useRef(0);
+  const { push } = useStore();
+  const videoId = platform === "windows" ? youtubeVideoId(query) : undefined;
   const locks=useRef(new Map<string,number>()), consumed=useRef(new Map<string,Set<string>>()), failedCursors=useRef(new Map<string,string|undefined>()), searchFilters=useRef<Record<string,string[]>>({});
   const [warnings,setWarnings]=useState<Record<string,string>>({});
   const [viewMode,setViewMode]=useState<"grid"|"detail">("grid");
@@ -54,7 +58,7 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   const available=sources.filter(p=>p.methods.includes("search.search")),chosen=prefs.searchMode==="all"?available:prefs.searchIds.flatMap(id=>available.find(p=>p.meta.id===id)||[]).slice(0,prefs.searchMode==="single"?1:undefined),ids=chosen.map(p=>p.meta.id+p.revision).join("|");
   useEffect(()=>{let live=true;setTrending({});for(const p of chosen)if(p.methods.includes("search.trending"))void metadata<string[]>("call",{id:p.meta.id,method:"search.trending",args:{}}).then(r=>{if(live)setTrending(old=>({...old,[p.meta.id]:r}));}).catch(()=>{});return()=>{live=false;};},[ids]);
   useEffect(()=>{let live=true;setFilters([]);setValues({});const p=prefs.searchMode==="single"?chosen[0]:undefined;if(p?.methods.includes("search.getFilters"))void metadata<Filter[]>("call",{id:p.meta.id,method:"search.getFilters",args:{}}).then(r=>{if(live)setFilters(r);}).catch(()=>{});return()=>{live=false;};},[ids,prefs.searchMode]);
-  useEffect(()=>{let live=true;setSuggest([]);const p=prefs.searchMode==="single"?chosen[0]:undefined;const timer=window.setTimeout(()=>{if(query.trim()&&p?.methods.includes("search.suggest"))void suggestRequest<string[]>("call",{id:p.meta.id,method:"search.suggest",args:{query}}).then(r=>{if(live)setSuggest(r);}).catch(()=>{});},300);return()=>{live=false;clearTimeout(timer);suggestRequest.cancelAll();};},[query,ids,prefs.searchMode]);
+  useEffect(()=>{let live=true;setSuggest([]);const p=prefs.searchMode==="single"?chosen[0]:undefined;const timer=window.setTimeout(()=>{if(query.trim()&&!videoId&&p?.methods.includes("search.suggest"))void suggestRequest<string[]>("call",{id:p.meta.id,method:"search.suggest",args:{query}}).then(r=>{if(live)setSuggest(r);}).catch(()=>{});},300);return()=>{live=false;clearTimeout(timer);suggestRequest.cancelAll();};},[query,ids,prefs.searchMode,videoId]);
   useEffect(()=>{request.cancelAll();epoch.current++;setPages({});setErrors({});setBusy({});setSubmitted("");setTab(prefs.searchMode==="all"?"all":chosen[0]?.meta.id||"");return()=>{epoch.current++;request.cancelAll();};},[ids,prefs.searchMode]);
   const load=async(p:InstalledPlugin,q:string,n:number,cursor?:string)=>{
     if(n!==epoch.current||locks.current.get(p.meta.id)===n||cursor!==undefined&&consumed.current.get(p.meta.id)?.has(cursor))return;
@@ -85,11 +89,11 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   return <div className={"refined-page refined-search legacy-search-page absolute inset-0 bg-bg flex flex-col"+(isMobile?" refined-mobile":"")}>
     <header className="refined-search-heading"><h1>聚合搜尋</h1><span>{chosen.length} 個參與搜尋的來源</span></header>
     <div className="refined-search-console shrink-0 px-4 pb-3 flex items-center gap-2.5" style={{paddingTop:"calc(var(--sat, 0px) + 12px)"}}>
-      <form className="hpp-search legacy-search-form flex-1 flex items-center gap-2 h-11 rounded-(--r-ctl) bg-s3 px-3.5 focus-within:bg-s4 transition-colors" onSubmit={e=>{e.preventDefault();search();inputRef.current?.blur();}}>
-        <button type="submit" aria-label="搜尋" disabled={!query.trim()||!chosen.length} className="text-mut shrink-0 pressable"><ISearch size={17}/></button>
-        <input ref={inputRef} aria-label="搜尋所有插件" placeholder="搜尋作品、作者、題材…" value={query} onChange={e=>setQuery(e.target.value)} className="flex-1 min-w-0 bg-transparent text-[13.5px] text-on placeholder-dim outline-none"/>
+      <form className="hpp-search legacy-search-form flex-1 flex items-center gap-2 h-11 rounded-(--r-ctl) bg-s3 px-3.5 focus-within:bg-s4 transition-colors" onSubmit={e=>{e.preventDefault();if(videoId)push({kind:"youtube",videoId});else search();inputRef.current?.blur();}}>
+        <button type="submit" aria-label="搜尋" disabled={!query.trim()||(!videoId&&!chosen.length)} className="text-mut shrink-0 pressable"><ISearch size={17}/></button>
+        <input ref={inputRef} aria-label="搜尋所有插件" placeholder={platform==="windows"?"搜尋作品或貼上 YouTube 影片連結":"搜尋作品、作者、題材…"} value={query} onChange={e=>setQuery(e.target.value)} className="flex-1 min-w-0 bg-transparent text-[13.5px] text-on placeholder-dim outline-none"/>
         {query&&<button type="button" aria-label="清除搜尋" onClick={clear} className="w-5 h-5 rounded-full bg-s4 flex items-center justify-center text-mut pressable"><IClose size={11}/></button>}
-        <button className="refined-search-submit" type="submit" disabled={!query.trim()||!chosen.length}>搜尋片源</button>
+        <button className="refined-search-submit" type="submit" disabled={!query.trim()||(!videoId&&!chosen.length)}>{videoId?"播放 YouTube":"搜尋片源"}</button>
       </form>
       <button type="button" aria-label="搜尋來源與篩選" aria-expanded={showScope} onClick={()=>setShowScope(v=>!v)} className="w-11 h-11 shrink-0 rounded-(--r-sm) flex items-center justify-center bg-primary text-on-primary pressable elev-2"><ISettings size={19}/></button>
     </div>

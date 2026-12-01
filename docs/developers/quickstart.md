@@ -51,3 +51,5 @@ return { items: response.data.items.map(row => ({ id: String(row.id), title: row
 ## 导入
 
 打开“插件中心 → 导入与订阅”，选择文件或粘贴源码。确认状态“已就绪”，从搜索进入详情和选集。修改代码可同 ID、同版本重新导入；新修订会停止旧媒体会话。按[验证步骤](testing.md)检查正常路径、错误、取消、第二页与重载。
+
+Windows 可在应用内打开 YouTube 视频的 HTTPS 链接。插件可返回 `kind: "external"` 与标准 watch URL。直接在搜索框粘贴视频链接也能播放，无需 API 密钥。使用 YouTube Data API 搜索公开影片时，需要在插件设置填写自己的 API 密钥。

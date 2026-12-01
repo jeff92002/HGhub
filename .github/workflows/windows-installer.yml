@@ -56,3 +56,16 @@ jobs:
           name: HGhub-Windows-x64
           path: artifacts/
           if-no-files-found: error
+      - name: Check in-app YouTube player on Windows
+        shell: pwsh
+        run: |
+          $app = Get-ChildItem 'src-tauri/target/x86_64-pc-windows-msvc/release/*.exe' | Where-Object { $_.Name -eq 'huangguo-client.exe' } | Select-Object -First 1
+          if (!$app) { throw "HGhub executable missing" }
+          node scripts/test-youtube-windows.mjs $app.FullName
+      - name: Collect player preview
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: HGhub-YouTube-preview
+          path: test-results/youtube-windows/
+          if-no-files-found: ignore

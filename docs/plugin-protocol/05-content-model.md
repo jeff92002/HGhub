@@ -222,7 +222,7 @@ interface Stream {
 | --- | --- | --- |
 | `media` | 可直接播放的媒体地址 | 交给播放器 |
 | `page` | 只有播放页，需要解析 | 交给已安装的解析器插件（[06 §3](06-capabilities.md)）；没有可用解析器时提示用户 |
-| `external` | 无法在应用内播放（磁力链、外部站点） | 询问用户后交给系统或其他应用打开 |
+| `external` | 无法在应用内播放（磁力链、外部站点） | 询问用户后打开；Windows 可在应用内展示 YouTube 官方播放器 |
 
 `external.url` 是外部打开地址，允许 HTTP(S)、`magnet:`、`ed2k:`、`rtsp:`、`rtmp:`；
 HTTP 在此仅交给外部应用，不因 `allowInsecureHttp` 关闭而被当作宿主网络请求拒绝。
