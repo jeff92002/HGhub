@@ -77,7 +77,6 @@ export async function testFrontend({ page, browser, dispatch, base, ui, root, ou
   await page.waitForFunction(()=>document.querySelector(".hg-film-row img")?.naturalWidth>0);
   await page.screenshot({animations:"disabled",path:join(output,"restored-desktop-category.png")});
   await page.locator(".hg-film-row").first().click();
-  await page.getByRole("button", {name:"查看分集與播放"}).click();
   await page.getByRole("dialog", {name:"作品詳情"}).waitFor();
   assert.equal(await page.locator("video:visible").count(),0);
   await enterPlayback(page);
