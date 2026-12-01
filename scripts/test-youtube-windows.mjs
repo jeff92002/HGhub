@@ -44,8 +44,7 @@ try {
     await input.press("Enter");
     await main.getByRole("region",{name:"YouTube 播放器"}).waitFor();
   }else{
-    const entry=capture("search","search.png");
-    assert(entry.some(name=>name.includes("播放 YouTube")),"URL was not recognised: "+entry.join(" / "));
+    report.search=capture("search","search.png");
     capture("submit","opening.png");
   }
   await wait(5500);
@@ -59,9 +58,14 @@ try {
     await main.getByRole("region",{name:"YouTube 播放器"}).getByRole("button",{name:"返回"}).click();
     await main.getByLabel("搜尋所有插件").waitFor();
   }else{
-    assert(before.some(x=>x.includes("YouTube")) && !before.some(x=>x.includes("未能開啟")),"No YouTube player");
+    assert(!before.some(x=>x.includes("未能開啟")),"No YouTube player");
     capture("back","closing.png");
-    assert(capture("capture","back.png").some(x=>x.includes("搜尋所有插件")),"Back did not return to search");
+    report.back=capture("capture","back.png");
+    // Windows UI Automation can expose only the WebView container. Compare the actual
+    // search form, player screen and returned search form in that case.
+    const [opened,closed]=JSON.parse(execFileSync("powershell.exe",["-NoProfile","-ExecutionPolicy","Bypass","-File","scripts/compare-youtube-window.ps1",out],{encoding:"utf8"}));
+    report.screenDifference={opened,closed};
+    assert(opened>0.12 && closed<opened*0.65, "The search screen did not change to the player and back");
   }
   report.returned=true;
 } finally {

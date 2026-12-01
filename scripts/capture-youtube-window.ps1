@@ -36,19 +36,35 @@ if($Action -eq 'submit'){ $shell.SendKeys('{ENTER}'); Start-Sleep -Milliseconds 
 $root=[Windows.Automation.AutomationElement]::FromHandle($h)
 $tree=$root.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
 $items=@($tree|ForEach-Object{$_.Current.Name}|Where-Object{$_})
+$r=New-Object PlayerPreview+Rect
+[void][PlayerPreview]::GetWindowRect($h,[ref]$r)
+function Click-DesktopPoint([int]$x,[int]$y){
+ [void][PlayerPreview]::SetCursorPos($x,$y)
+ [PlayerPreview]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+ [PlayerPreview]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+}
 if($Action -eq 'play' -or $Action -eq 'back'){
  $pattern=if($Action -eq 'back'){'^返回$'}else{'^(Play|播放)( \(k\))?$'}
  $el=$tree|Where-Object{$_.Current.Name -match $pattern -and $_.Current.ControlType.ProgrammaticName -eq 'ControlType.Button'}|Select-Object -First 1
  if($el){
   $rect=$el.Current.BoundingRectangle
   if(!$rect.IsEmpty){
-   [void][PlayerPreview]::SetCursorPos([int]($rect.X+$rect.Width/2),[int]($rect.Y+$rect.Height/2))
-   [PlayerPreview]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[PlayerPreview]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+   Click-DesktopPoint ($rect.X+$rect.Width/2) ($rect.Y+$rect.Height/2)
+  }
+ }else{
+  # Hosted Windows may expose no HTML elements via UI Automation.
+  $dpi=[Drawing.Graphics]::FromHwnd($h)
+  try { $scale=$dpi.DpiX/96.0 } finally { $dpi.Dispose() }
+  if($Action -eq 'back'){
+   # Focus the HGhub header before using its normal Escape shortcut.
+   Click-DesktopPoint ($r.Left+330*$scale) ($r.Top+69*$scale)
+   $shell.SendKeys('{ESC}')
+  }else{
+   Click-DesktopPoint (($r.Left+$r.Right+208*$scale)/2) (($r.Top+$r.Bottom+90*$scale)/2)
   }
  }
+ Start-Sleep -Milliseconds 400
 }
-$r=New-Object PlayerPreview+Rect
-[void][PlayerPreview]::GetWindowRect($h,[ref]$r)
 $screen=[Windows.Forms.Screen]::FromHandle($h).Bounds
 $left=[Math]::Max($r.Left,$screen.Left);$top=[Math]::Max($r.Top,$screen.Top)
 $w=[Math]::Min($r.Right,$screen.Right)-$left;$height=[Math]::Min($r.Bottom,$screen.Bottom)-$top
