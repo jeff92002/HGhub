@@ -1,0 +1,55 @@
+name: Publish Windows v0.0.11
+
+on:
+  push:
+    branches: [release/windows/v0.0.11]
+
+permissions:
+  contents: read
+
+concurrency: publish-windows-v0.0.11
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.0.11
+      BUILD: '46646574116'
+      COMMIT: d67ebea1c81e44afd32dd62d14d78937af630ac6
+      INSTALLER: HGhub_0.0.11_x64-setup.exe
+      DIGEST: 46bc2d446e22260f8d8430423417f7341208f4ce321b2c73e0fe4fddf09d281d
+    steps:
+      - name: Verify the tagged build and installer
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$COMMIT"
+          build_info=$(gh api "repos/$GH_REPO/actions/runs/$BUILD")
+          jq -e --arg commit "$COMMIT" '.conclusion == "success" and .head_sha == $commit and .path == ".github/workflows/windows-installer.yml"' <<< "$build_info" >/dev/null
+          gh run download "$BUILD" --name HGhub-Windows-x64 --dir installer
+          printf '%s  %s\n' "$DIGEST" "installer/$INSTALLER" | sha256sum --check
+      - name: Publish the Windows installer
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json assets,isDraft,isPrerelease >existing.json 2>/dev/null; then
+            jq -e --arg file "$INSTALLER" --arg hash "sha256:$DIGEST" '
+              (.isDraft == false) and (.isPrerelease == false) and
+              (.assets | length == 1 and any(.[]; .name == $file and .digest == $hash))
+            ' existing.json >/dev/null
+            exit 0
+          fi
+          cat >notes.md <<'NOTES'
+          **Windows x64**
+
+          - 分類列會隨視窗大小調整。視窗較窄時可左右拖動，所選分類會保持可見。
+          - 鎖定播放控制時，按 Esc 會先解鎖並留在播放器。離開再進入後可繼續播放。
+          - 按「選集」會打開面板，再按同一個按鈕即可收起。
+
+          已安裝 0.0.10 的使用者可在「設定 → 檢查更新」下載新版。
+          NOTES
+          gh release create "$TAG" "installer/$INSTALLER" --verify-tag --latest --title "HGhub $TAG" --notes-file notes.md
