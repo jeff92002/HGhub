@@ -57,6 +57,24 @@ try {
     assert.equal(await main.getByText("未能開啟 YouTube 播放器，請重試。").count(),0);
     await main.getByRole("region",{name:"YouTube 播放器"}).getByRole("button",{name:"返回"}).click();
     await main.getByLabel("搜尋所有插件").waitFor();
+    const rail=main.getByRole("navigation",{name:"主導航"});
+    const protection=main.getByText("域名防護與連線紀錄",{exact:true});
+    const panel=main.locator(".domain-panel");
+    await rail.getByRole("button",{name:"設定",exact:true}).click();
+    await protection.click();
+    await panel.getByLabel("黑名單",{exact:true}).fill("youtube-nocookie.com");
+    await panel.getByRole("button",{name:"儲存域名設定"}).click();
+    await panel.getByRole("status").waitFor();
+    await rail.getByRole("button",{name:"搜尋",exact:true}).click();
+    await main.getByLabel("搜尋所有插件").fill("https://youtu.be/M7lc1UVf-VE");
+    await main.getByLabel("搜尋所有插件").press("Enter");
+    await main.getByRole("region",{name:"YouTube 播放器"}).waitFor();
+    await main.waitForFunction(async () => {
+      const data=await window.__TAURI_INTERNALS__.invoke("hpp_manage",{action:"domains.activity",params:{}});
+      return data.blocked.some(e=>e.pluginId==="@host.youtube" && e.domain==="www.youtube-nocookie.com");
+    },undefined,{timeout:20000});
+    await main.getByRole("region",{name:"YouTube 播放器"}).getByRole("button",{name:"返回"}).click();
+    report.domainFilterBlockedEmbed=true;
   }else{
     assert(!before.some(x=>x.includes("未能開啟")),"No YouTube player");
     capture("back","closing.png");

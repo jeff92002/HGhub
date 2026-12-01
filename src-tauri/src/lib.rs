@@ -10,6 +10,8 @@ mod plugins;
 mod window_state;
 #[cfg(target_os = "windows")]
 mod windows_login;
+#[cfg(target_os = "windows")]
+mod windows_domain_filter;
 #[cfg(target_os = "android")]
 mod android_login;
 #[cfg(target_os = "android")]

@@ -286,7 +286,10 @@ impl PluginManager {
             self.root.join(".distribution"),
             self.strict,
             self.cooldown.clone(),
-        )
+        ).map(|mut net| {
+            net.host_owner = Some("@host.distribution");
+            net.with_guard(self.domain_guard.clone())
+        })
     }
     async fn load_document(&self, location: &str, cancel: &CancellationToken) -> Result<Document> {
         if cancel.is_cancelled() {

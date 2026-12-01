@@ -26,8 +26,8 @@
 | DASH/ASS | 可选未支持 | 不声明这些特性 |
 | 跨端/后台 | 未完成 | Windows 浏览器、Android 导入及单部真实 MP4 播放有证据 |
 
-Windows 与 Android 的原生测试均覆盖同源 Cookie 和 localStorage。API 35 / WebView 110 在独立登录进程内使用新数据目录，通过主视图与连续两次登录的隔离测试。客户端按原生能力声明 `webview`。当前适配器要求 Windows WebView2 88 及以上，或 Android 28 及以上并支持 `GET_COOKIE_INFO`。
+Windows 与 Android 的原生测试均覆盖同源 Cookie 和 localStorage。API 35 / WebView 110 在独立登录进程内使用新数据目录，通过主视图与连续两次登录的隔离测试。客户端按原生能力声明 `webview`。当前适配器要求 Windows WebView2 125 及以上，或 Android 28 及以上并支持 `GET_COOKIE_INFO`。
 
 细节见[实现说明](../plugin-protocol/IMPLEMENTATION.md)。
 
-观看进度回报需要用户逐片源开启。插件详情可查看同一插件实例最近 64 次宿主连接尝试。
+观看进度回报需要用户逐片源开启。插件详情可查看同一插件实例最近 64 次宿主连接尝试。网络设置支持用户黑名单、可选白名单、分插件域名统计和规则拦截记录。

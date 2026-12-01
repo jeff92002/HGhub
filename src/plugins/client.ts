@@ -14,7 +14,7 @@ export interface PreparedMedia {
   playback: Omit<PlaybackInfo, "streams">;
   choices: { source: PlaybackChoices; resolver?: PlaybackChoices; resolverRoute?: ResolverRoute; external?: ExternalMedia };
 }
-export interface ExternalMedia { url: string; app?: string | null; mime?: string | null; expiresAt?: number | null }
+export interface ExternalMedia { pluginId: string; url: string; app?: string | null; mime?: string | null; expiresAt?: number | null }
 export interface ResolverRoute {
   host: string; forced: boolean; selectedId?: string; resolvers: { id: string; name: string }[];
 }
@@ -63,7 +63,7 @@ export async function pluginCommand<T>(action: string, params: Record<string, un
     throw error;
   }
 }
-export function openPluginLink(url: string) { return invoke<void>("open_url", { url }); }
+export function openPluginLink(url: string, pluginId: string) { return invoke<void>("open_url", { url, pluginId }); }
 export function pluginError(error: unknown): string {
   if (error && typeof error === "object" && "message" in error) return String(error.message);
   return typeof error === "string" ? error : "插件操作失敗";

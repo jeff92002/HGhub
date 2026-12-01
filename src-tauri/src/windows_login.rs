@@ -38,32 +38,33 @@ use wry::{
     NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
 };
 
-pub struct WindowsLogin;
+pub struct WindowsLogin(Arc<hghub_hpp::domain_guard::DomainGuard>);
 impl WindowsLogin {
-    pub fn detect() -> Option<Self> {
-        // ICoreWebView2_2 (CookieManager) shipped with Edge 88.
+    pub fn detect(guard: Arc<hghub_hpp::domain_guard::DomainGuard>) -> Option<Self> {
+        // Require a runtime with all-source web resource filters for the login view.
         let major = wry::webview_version()
             .ok()?
             .split('.')
             .next()?
             .parse::<u32>()
             .ok()?;
-        (major >= 88).then_some(Self)
+        (major >= 125).then_some(Self(guard))
     }
 }
 impl WebLoginProvider for WindowsLogin {
     fn open(
         &self,
-        _: String,
+        plugin_id: String,
         request: Arc<LoginRequest>,
         cancel: CancellationToken,
     ) -> BoxFuture<'static, Result<LoginCompletion>> {
+        let guard = self.0.clone();
         Box::pin(async move {
             let (send, receive) = tokio::sync::oneshot::channel();
             std::thread::Builder::new()
                 .name("hpp-web-login".into())
                 .spawn(move || {
-                    let _ = send.send(show(request, cancel));
+                    let _ = send.send(show(request, cancel, guard, plugin_id));
                 })
                 .map_err(native_error)?;
             receive.await.map_err(native_error)?
@@ -322,7 +323,7 @@ impl LoginBar {
     }
 }
 
-fn show(request: Arc<LoginRequest>, cancel: CancellationToken) -> Result<LoginCompletion> {
+fn show(request: Arc<LoginRequest>, cancel: CancellationToken, guard: Arc<hghub_hpp::domain_guard::DomainGuard>, plugin_id: String) -> Result<LoginCompletion> {
     let window = LoginWindow::new(request.title.as_deref().unwrap_or("網頁登入"))?;
     let handle = window.handle();
     let dir = tempfile::Builder::new()
@@ -347,6 +348,7 @@ fn show(request: Arc<LoginRequest>, cancel: CancellationToken) -> Result<LoginCo
         })
         .build_as_child(&handle)
         .map_err(native_error)?;
+    crate::windows_domain_filter::install(&view, guard, (plugin_id, request.plugin_name.clone()), "網頁登入", None).map_err(native_error)?;
     // Disable native messaging and password persistence before the first remote navigation.
     unsafe {
         use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;

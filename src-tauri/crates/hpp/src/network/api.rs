@@ -127,18 +127,20 @@ impl Network {
             None
         };
         self.check_cooldown(host)?;
-        self.record_connection(
-            host,
-            match queue {
-                Queue::Api => "API",
-                Queue::Endpoint => "線路探測",
-                Queue::Image => "圖片",
-                Queue::Subtitle => "字幕",
-                Queue::Playlist => "播放清單",
-                Queue::Key => "媒體金鑰",
-                Queue::Media => "影音",
-            },
+        let purpose = match queue {
+            Queue::Api => "API",
+            Queue::Endpoint => "線路探測",
+            Queue::Image => "圖片",
+            Queue::Subtitle => "字幕",
+            Queue::Playlist => "播放清單",
+            Queue::Key => "媒體金鑰",
+            Queue::Media => "影音",
+        };
+        let decision = self.guard.authorize(
+            self.host_owner.unwrap_or(&self.meta.id), &self.meta.name, host, purpose,
         );
+        self.record_connection(host, purpose, decision.is_err());
+        decision?;
         let client = self.client(&outgoing.target, cancel).await?;
         let mut request = client
             .request(outgoing.method, outgoing.target.clone())
@@ -286,6 +288,7 @@ impl Network {
             return self.read_hop(outgoing, follow, max, cancel).await;
         }
         let key = json!([
+            self.guard.generation(),
             crate::proxy::generation(),
             self.strict(),
             outgoing.target.as_str(),

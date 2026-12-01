@@ -19,24 +19,33 @@ pub async fn set_youtube_player(
     window: tauri::WebviewWindow,
     video_id: Option<String>,
     bounds: Option<Bounds>,
+    plugin_id: Option<String>,
 ) -> Result<(), String> {
     if window.label() != "main" || video_id.as_deref().is_some_and(|id| !valid_id(id)) {
         return Err("無效的 YouTube 播放要求".into());
     }
     #[cfg(target_os = "windows")]
     {
+        use tauri::Manager;
+        let host = window.state::<crate::plugins::PluginHost>();
+        let manager = host.manager(window.app_handle()).await.map_err(|e| e.message)?;
+        let owner = match plugin_id {
+            Some(id) if video_id.is_some() => { let meta=manager.meta(&id).await.map_err(|e|e.message)?; (meta.id, meta.name) }
+            _ => ("@host.youtube".to_string(), "YouTube 播放器".to_string()),
+        };
+        let guard = manager.domain_guard.clone();
         let app_window = window.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         window
             .run_on_main_thread(move || {
-                let _ = tx.send(windows::update(&app_window, video_id, bounds));
+                let _ = tx.send(windows::update(&app_window, video_id, bounds, guard, owner));
             })
             .map_err(|e| e.to_string())?;
         rx.await.map_err(|e| e.to_string())?
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = bounds;
+        let _ = (bounds,plugin_id);
         Err("此播放器適用於 Windows".into())
     }
 }
@@ -54,13 +63,15 @@ mod windows {
     };
 
     thread_local! {
-        static PLAYER: RefCell<Option<(String, WebView)>> = const { RefCell::new(None) };
+        static PLAYER: RefCell<Option<((String,String), WebView)>> = const { RefCell::new(None) };
     }
 
     pub(super) fn update(
         window: &tauri::WebviewWindow,
         id: Option<String>,
         bounds: Option<Bounds>,
+        guard: std::sync::Arc<hghub_hpp::domain_guard::DomainGuard>,
+        owner: (String,String),
     ) -> Result<(), String> {
         let Some(id) = id else {
             PLAYER.with(|player| player.replace(None));
@@ -73,7 +84,7 @@ mod windows {
         };
         PLAYER.with(|slot| -> Result<(), String> {
             if let Some((current, view)) = slot.borrow().as_ref() {
-                if current == &id {
+                if current.0 == id && current.1 == owner.0 {
                     return view.set_bounds(rect).map_err(|e| e.to_string());
                 }
             }
@@ -134,8 +145,10 @@ mod windows {
                     .SetAreHostObjectsAllowed(false)
                     .map_err(|e| e.to_string())?;
             }
+            let provider = owner.0.clone();
+            crate::windows_domain_filter::install(&view, guard, owner, "YouTube 播放器", Some(url.clone())).map_err(|e|e.to_string())?;
             view.load_url(&url).map_err(|e| e.to_string())?;
-            slot.replace(Some((id, view)));
+            slot.replace(Some(((id,provider), view)));
             Ok(())
         })
     }

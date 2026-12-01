@@ -65,9 +65,13 @@ pub(crate) struct Connection {
     at: u64,
     domain: String,
     purpose: &'static str,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    blocked: bool,
 }
 
 pub struct Network {
+    guard: Arc<crate::domain_guard::DomainGuard>,
+    pub(crate) host_owner: Option<&'static str>,
     connections: Mutex<VecDeque<Connection>>,
     pub meta: Meta,
     pub strict_override: Option<bool>,
@@ -122,6 +126,8 @@ impl Network {
             jar: Mutex::new(jar),
             jar_path,
             connections: Default::default(),
+            guard: Default::default(),
+            host_owner: None,
             gate: Arc::new(tokio::sync::Semaphore::new(6)),
             hosts: Default::default(),
             inflight: Default::default(),
@@ -131,7 +137,11 @@ impl Network {
             cooldown,
         })
     }
-    fn record_connection(&self, domain: &str, purpose: &'static str) {
+    pub(crate) fn with_guard(mut self, guard: Arc<crate::domain_guard::DomainGuard>) -> Self {
+        self.guard = guard;
+        self
+    }
+    fn record_connection(&self, domain: &str, purpose: &'static str, blocked: bool) {
         let mut history = self.connections.lock().unwrap();
         if history.len() == 64 {
             history.pop_back();
@@ -140,8 +150,11 @@ impl Network {
             at: now(),
             domain: domain.to_owned(),
             purpose,
+            blocked,
         });
     }
+
+    pub(crate) fn clear_recent_connections(&self) { self.connections.lock().unwrap().clear(); }
 
     pub(crate) fn recent_connections(&self) -> Vec<Connection> {
         self.connections.lock().unwrap().iter().cloned().collect()
@@ -538,7 +551,7 @@ impl Network {
                     .collect::<std::collections::BTreeMap<_, _>>()),
             );
         }
-        let key = format!("{}:{}", crate::proxy::generation(), key);
+        let key = format!("{}:{}:{}", self.guard.generation(), crate::proxy::generation(), key);
         let mut old = None;
         if eligible {
             if let Some(entry) = self.cache.lock().unwrap().get(&key) {
@@ -554,6 +567,7 @@ impl Network {
         loop {
             let result = self.fetch_once(p.clone(), cancel.clone()).await;
             let failed = match &result {
+                Err(e) if e.retryable == Some(false) => false,
                 Err(e) => {
                     matches!(e.code.as_str(), "NETWORK" | "TIMEOUT")
                         || e.details

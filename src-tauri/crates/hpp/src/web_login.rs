@@ -16,6 +16,8 @@ pub struct LoginConditions {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoginRequest {
+    #[serde(skip)]
+    pub plugin_name: String,
     pub url: String,
     pub title: Option<String>,
     pub done_when: LoginConditions,
@@ -48,8 +50,9 @@ pub trait WebLoginProvider: Send + Sync {
 
 impl LoginRequest {
     pub(crate) fn parse(v: Value, net: &Network) -> Result<Self> {
-        let request: Self =
+        let mut request: Self =
             serde_json::from_value(v).map_err(|_| PluginError::invalid("網頁登入參數無效"))?;
+        request.plugin_name = net.meta.name.clone();
         let start = net.target(&request.url)?;
         if start.scheme() != "https"
             || !(1..=600).contains(&request.timeout_sec)

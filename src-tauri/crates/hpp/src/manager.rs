@@ -69,6 +69,7 @@ pub struct PluginInfo {
 pub struct PluginManager {
     media_capabilities: Mutex<crate::capabilities::MediaCapabilities>,
     root: PathBuf,
+    pub domain_guard: Arc<crate::domain_guard::DomainGuard>,
     document_reader: Option<Arc<dyn DocumentReader>>,
     web_login: Option<Arc<dyn crate::web_login::WebLoginProvider>>,
     plugins: tokio::sync::RwLock<BTreeMap<String, Arc<tokio::sync::Mutex<Installed>>>>,
@@ -88,6 +89,7 @@ impl PluginManager {
     }
     pub fn with_mode(root: PathBuf, strict: Option<bool>) -> Result<Self> {
         std::fs::create_dir_all(&root)?;
+        let domain_guard = Arc::new(crate::domain_guard::DomainGuard::open(&root.join(".domain-rules.json"))?);
         let cooldown: Arc<Mutex<HashMap<String, Instant>>> = Default::default();
         let mut plugins = BTreeMap::new();
         let path = root.join("index.json");
@@ -130,7 +132,7 @@ impl PluginManager {
                 Err(e) => error = Some(e),
             }
             let mut installed =
-                Self::installed(root.join(&indexed.id), entry, strict, cooldown.clone())?;
+                Self::installed(root.join(&indexed.id), entry, strict, cooldown.clone(), domain_guard.clone())?;
             installed.error = error;
             plugins.insert(indexed.id, Arc::new(tokio::sync::Mutex::new(installed)));
         }
@@ -142,6 +144,7 @@ impl PluginManager {
         Ok(Self {
             media_capabilities: Default::default(),
             root,
+            domain_guard,
             document_reader: None,
             web_login: None,
             plugins: tokio::sync::RwLock::new(plugins),
@@ -203,6 +206,7 @@ impl PluginManager {
         entry: IndexEntry,
         strict: Option<bool>,
         cooldown: Arc<Mutex<HashMap<String, Instant>>>,
+        guard: Arc<crate::domain_guard::DomainGuard>,
     ) -> Result<Installed> {
         std::fs::create_dir_all(&dir)?;
         Ok(Installed {
@@ -211,7 +215,7 @@ impl PluginManager {
                 dir.clone(),
                 strict,
                 cooldown,
-            )?),
+            )?.with_guard(guard)),
             store: Arc::new(Store::open(dir.join("storage.json"))?),
             entry,
             worker: None,
@@ -602,7 +606,7 @@ impl PluginManager {
                 w.stop_and_wait().await?;
             }
         }
-        let mut p = Self::installed(dir.clone(), entry, self.strict, self.cooldown.clone())?;
+        let mut p = Self::installed(dir.clone(), entry, self.strict, self.cooldown.clone(), self.domain_guard.clone())?;
         if let Some(old) = old_guard.as_ref() {
             p.store = old.store.clone();
         }
@@ -802,6 +806,12 @@ impl PluginManager {
             }
         }
     }
+    pub(crate) async fn clear_connections(&self) {
+        let plugins: Vec<_> = self.plugins.read().await.values().cloned().collect();
+        for plugin in plugins { plugin.lock().await.network.clear_recent_connections(); }
+        self.domain_guard.clear();
+    }
+
     pub(crate) async fn recent_connections(&self, id: &str) -> Result<Vec<crate::network::Connection>> {
         Ok(self.get(id).await?.lock().await.network.recent_connections())
     }

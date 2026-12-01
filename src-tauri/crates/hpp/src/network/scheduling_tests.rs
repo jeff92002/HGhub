@@ -493,3 +493,36 @@ async fn plugin_method_and_body_limit_boundaries_remain_independent() {
     assert_eq!(first.gate.available_permits(), 6);
     server.abort();
 }
+
+#[tokio::test]
+async fn user_domain_rules_stop_direct_and_redirected_requests_before_contact() {
+    use crate::domain_guard::DomainRules;
+    let (base, fixture, server) = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let network = network(dir.path());
+    let cancel = CancellationToken::new();
+    network.guard.set(DomainRules {
+        whitelist_only:true, whitelist:["127.0.0.1".into()].into(), ..Default::default()
+    }).unwrap();
+    let target = format!("{base}/cross-origin-redirect");
+    let private = &fixture.cross_origin;
+    for url in [private.as_str(),target.as_str()] {
+        let error = network.fetch(Transfer::from_json(json!({"url":url,"retry":2})),cancel.clone()).await.err().unwrap();
+        assert_eq!(error.code,"NETWORK");assert_eq!(error.retryable,Some(false));
+    }
+    let media = network.request(&target,Method::GET,HeaderMap::new(),None,false,true,Default::default(),Queue::Image,&cancel).await;
+    assert!(media.is_err());
+    assert_eq!(fixture.seen.lock().unwrap().iter().map(|(path,_)|path.as_str()).collect::<Vec<_>>(),vec!["/cross-origin-redirect";2]);
+    let events=network.guard.activity();
+    let blocked=events["blocked"].as_array().unwrap();
+    assert_eq!(blocked.len(),3);assert_eq!(blocked[0]["purpose"],"圖片");
+    assert!(blocked.iter().all(|e|e["domain"]=="127.0.0.2" && e["pluginId"]=="fixture.scheduling" && e["reason"]=="不在白名單"));
+
+    let cached=json!({"url":format!("{base}/immediate?private=value"),"credentials":"omit","cache":{"ttlSec":60,"staleIfErrorSec":3600}});
+    network.fetch(Transfer::from_json(cached.clone()),cancel.clone()).await.unwrap();
+    network.guard.set(DomainRules{blacklist:["127.0.0.1".into()].into(),..Default::default()}).unwrap();
+    assert!(network.fetch(Transfer::from_json(cached),cancel).await.is_err());
+    assert!(!network.guard.activity().to_string().contains("private=value"));
+    assert_eq!(fixture.seen.lock().unwrap().len(),3);
+    server.abort();
+}

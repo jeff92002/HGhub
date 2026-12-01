@@ -891,7 +891,7 @@ impl PluginManager {
             playback["streams"] = resolved["streams"].clone();
         }
         if selected["kind"] == "external" {
-            choices["external"] = json!({"url":selected["url"],"app":selected["external"]["app"],"mime":selected["external"]["mime"],"expiresAt":playback["expiresAt"]});
+            choices["external"] = json!({"pluginId":provider,"url":selected["url"],"app":selected["external"]["app"],"mime":selected["external"]["mime"],"expiresAt":playback["expiresAt"]});
             let mut e = PluginError::new("INTERACTION_REQUIRED", "該流需要在外部應用中打開");
             e.playback_choices = Some(choices);
             return Err(e);

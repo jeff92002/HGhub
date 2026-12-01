@@ -14,9 +14,9 @@ export default function ExternalPlayback({ target }: { target: ExternalMedia }) 
     if (target.expiresAt && target.expiresAt <= Date.now()) {
       setMessage('地址已過期，請刷新播放後再打開。'); return;
     }
-    if (videoId) { push({kind:'youtube',videoId}); return; }
+    if (videoId) { push({kind:'youtube',videoId,pluginId:target.pluginId}); return; }
     setBusy(true); setMessage('');
-    try { await invoke('open_external_media', { url: target.url }); setMessage('已交給系統打開。'); }
+    try { await invoke('open_external_media', { url: target.url, pluginId: target.pluginId }); setMessage('已交給系統打開。'); }
     catch (error) { setMessage(pluginError(error)); }
     finally { setBusy(false); }
   };

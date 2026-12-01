@@ -4,13 +4,13 @@ import { IBack } from "../icons";
 
 // Preserve open/resize/close order, including a quick Back followed by another video.
 let pending = Promise.resolve();
-function setPlayer(videoId: string | null, bounds?: { x: number; y: number; width: number; height: number }) {
-  const task = pending.then(() => invoke<void>("set_youtube_player", { videoId, bounds }));
+function setPlayer(videoId: string | null, bounds?: { x: number; y: number; width: number; height: number }, pluginId?: string) {
+  const task = pending.then(() => invoke<void>("set_youtube_player", { videoId, bounds, pluginId }));
   pending = task.catch(() => {});
   return task;
 }
 
-export default function YouTubePlayer({videoId, back}: {videoId: string; back: () => void}) {
+export default function YouTubePlayer({videoId, back, pluginId}: {videoId: string; pluginId?: string; back: () => void}) {
   const surface = useRef<HTMLDivElement>(null);
   const [error, setError] = useState(""), [attempt, retry] = useState(0);
   useLayoutEffect(() => {
@@ -23,7 +23,7 @@ export default function YouTubePlayer({videoId, back}: {videoId: string; back: (
       const key = JSON.stringify(bounds);
       if (key === last || r.width <= 0 || r.height <= 0) return;
       last = key;
-      void setPlayer(videoId, bounds).catch(() => { if (live) setError("未能開啟 YouTube 播放器，請重試。"); });
+      void setPlayer(videoId, bounds, pluginId).catch(() => { if (live) setError("未能開啟 YouTube 播放器，請重試。"); });
     };
     const observer = new ResizeObserver(sync);
     observer.observe(el); window.addEventListener("resize", sync); sync();
@@ -31,7 +31,7 @@ export default function YouTubePlayer({videoId, back}: {videoId: string; back: (
       live = false; observer.disconnect(); window.removeEventListener("resize", sync);
       void setPlayer(null).catch(() => {});
     };
-  }, [videoId, attempt]);
+  }, [videoId, attempt, pluginId]);
 
   return <section className="absolute inset-0 flex flex-col bg-black text-white" aria-label="YouTube 播放器">
     <header className="flex shrink-0 items-center gap-3 px-4 py-3">

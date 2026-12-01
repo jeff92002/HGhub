@@ -1,0 +1,10 @@
+.domain-protection {padding:12px 14px;border-block:1px solid var(--p-s3)}
+.domain-protection summary {cursor:pointer;font-size:15px}
+.domain-panel {font-size:14px;overflow-wrap:anywhere}
+.domain-panel fieldset {border:0;padding:0;margin:12px 0}
+.domain-panel label {display:block;margin:10px 0}
+.domain-panel textarea {box-sizing:border-box;width:100%;display:block;margin-top:5px;padding:8px;border:1px solid var(--p-s4);border-radius:6px;background:var(--p-s1);color:inherit;font:inherit;resize:vertical}
+.domain-panel nav,.domain-log-actions {display:flex;gap:6px;flex-wrap:wrap;margin:8px 0}
+.domain-panel button[aria-pressed=true] {background:var(--p-tint);color:var(--p-primary)}
+.domain-panel ul {max-height:320px;overflow:auto;list-style:none;padding:0}
+.domain-panel li {border-bottom:1px solid var(--p-s3);padding:7px 0}

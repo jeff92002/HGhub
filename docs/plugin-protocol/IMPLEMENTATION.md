@@ -1,6 +1,6 @@
 # 实现进度与验证范围
 
-本页跟踪 `main` 分支的开发版本。应用清单版本为 **0.0.12**，运行时协议为 `1.0.0-dev`。HPP 1.0 仍处于草案阶段，各项能力的实现和验证范围列在下文。
+本页跟踪 `main` 分支的开发版本。应用清单版本为 **0.0.13**，运行时协议为 `1.0.0-dev`。HPP 1.0 仍处于草案阶段，各项能力的实现和验证范围列在下文。
 
 本阶段以 Windows 为主。Android 已验证单文件导入、单部真实 MP4 播放和网页登录。
 
@@ -79,7 +79,7 @@ Windows 可在搜索框粘贴 YouTube 影片链接，或确认插件返回的 Yo
 - `auth.getMethods`、`auth.submit`、`auth.getProfile`、`auth.logout`
 - `ui.getActions`、`ui.submit`
 
-观看进度回报默认为关闭，可按片源开启。插件详情可查看各插件实例最近 64 次宿主连接尝试，记录仅保存在内存中。
+观看进度回报默认为关闭，可按片源开启。插件详情可查看各插件实例最近 64 次宿主连接尝试，记录仅保存在内存中。网络设置支持按域名限制出站请求、按插件查看域名及规则拦截记录，详见 [宿主规则](03-host-rules.md)。
 
 当前启用检查要求 source 实现 `media` 或 `live` 的全部必需方法，resolver 实现 `resolver.resolve`。
 纯直播源不得声明返回点播 MediaItem 的 home/catalog/search/feed/library 能力而不实现 media。

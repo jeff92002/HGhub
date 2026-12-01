@@ -1,3 +1,4 @@
+import DomainProtection from "./DomainProtection";
 import ProxySettings from "./ProxySettings";
 import { playbackSources, SourcePicker } from "./ImmersiveHome";
 import { IBack, IChevR, IGrid, ISettings, IMoon, ISun, IVolMute, IPlayF, IRefresh, ILockF, IHeart, IInfo } from "../icons";
@@ -67,7 +68,7 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
           {!Object.keys(resolverPrefs).length&&<p>暫無記住的站點。</p>}<button className="mt-3 text-primary" disabled={clearing||!Object.keys(resolverPrefs).length} onClick={()=>void clearResolver()}>清空解析器偏好</button>
         </div></details>
       </Section>
-      <Section title="網絡"><ProxySettings/><Setting icon={<ILockF size={16}/>} title="嚴格安全模式" description="用於插件與媒體請求。自建服務需要訪問局域網時可關閉。"><Toggle label="嚴格安全模式" on={app.strictSecurity} disabled={!app.strictSecurityReady||app.securityPending} onChange={on=>void app.setStrictSecurity(on).catch(e=>setError(pluginError(e)))}/></Setting></Section>
+      <Section title="網絡"><DomainProtection/><ProxySettings/><Setting icon={<ILockF size={16}/>} title="嚴格安全模式" description="用於插件與媒體請求。自建服務需要訪問局域網時可關閉。"><Toggle label="嚴格安全模式" on={app.strictSecurity} disabled={!app.strictSecurityReady||app.securityPending} onChange={on=>void app.setStrictSecurity(on).catch(e=>setError(pluginError(e)))}/></Setting></Section>
       <Section title="關於"><Setting icon={<IInfo size={16}/>} title={`HGhub ${APP_VERSION}`} description="由用戶自行導入內容源與解析器的插件影片播放器"/><AppUpdateSetting/></Section>
     </div></div></div>
     {picker&&<SourcePicker plugins={available} close={()=>setPicker(false)} manage={()=>app.push({kind:"plugins"})}/>}

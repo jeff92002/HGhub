@@ -89,13 +89,19 @@ pub async fn hpp_manage(
     action: String,
     params: Value,
 ) -> Result<Value> {
-    let manager = host
+    let manager=host.manager(&app).await?;
+    hghub_hpp::ipc::dispatch(manager, action, params).await
+}
+
+impl PluginHost {
+    pub async fn manager(&self, app: &tauri::AppHandle) -> Result<&Arc<PluginManager>> {
+        self
         .ready
         .get_or_try_init(|| async {
-            let manager = PluginManager::open(host.dir.clone())?
+            let manager = PluginManager::open(self.dir.clone())?
                 .with_document_reader(Arc::new(PickedDocuments(app.clone())));
             #[cfg(target_os = "windows")]
-            let manager = match crate::windows_login::WindowsLogin::detect() {
+            let manager = match crate::windows_login::WindowsLogin::detect(manager.domain_guard.clone()) {
                 Some(provider) => manager.with_web_login(Arc::new(provider)),
                 None => manager,
             };
@@ -111,6 +117,6 @@ pub async fn hpp_manage(
             };
             Ok::<_, hghub_hpp::PluginError>(Arc::new(manager))
         })
-        .await?;
-    hghub_hpp::ipc::dispatch(manager, action, params).await
+        .await
+    }
 }

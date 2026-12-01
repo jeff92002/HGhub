@@ -10,6 +10,7 @@ pub mod media;
 pub mod model;
 mod native;
 mod network;
+pub mod domain_guard;
 pub mod proxy;
 pub mod network_policy;
 mod resolver_preferences;

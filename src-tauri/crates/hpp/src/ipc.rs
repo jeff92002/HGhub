@@ -32,6 +32,11 @@ pub async fn dispatch(
         "host.media.configure" => json!({"changed": manager.configure_media(
             serde_json::from_value(p.clone()).map_err(|_| PluginError::invalid("播放能力格式無效"))?
         ).await?}),
+        "domains.get" => json!(manager.domain_guard.rules()),
+        "domains.set" => json!(manager.domain_guard.set(serde_json::from_value(p.clone())
+            .map_err(|_| PluginError::invalid("域名設定格式無效"))?)?),
+        "domains.activity" => manager.domain_guard.activity(),
+        "domains.clear" => { manager.clear_connections().await; Value::Null },
         "proxy.get" => crate::proxy::get(),
         "proxy.set" => crate::proxy::set(text(p, "mode")?, p["url"].as_str().unwrap_or(""))
             .map_err(PluginError::invalid)?,
