@@ -68,6 +68,9 @@ try {
     assert(opened>0.12 && closed<opened*0.65, "The search screen did not change to the player and back");
   }
   report.returned=true;
+  const states=report.player.join(" / ");
+  assert(!/configuration error|Error 153|設定錯誤/i.test(states), "YouTube rejected the app identity: "+states);
+  report.playbackConfirmed=report.player.some(name=>/^(Pause|暫停)(\s|$)/i.test(name));
 } finally {
   await writeFile(join(out,"report.json"),JSON.stringify(report,null,2));
   console.log(JSON.stringify(report));

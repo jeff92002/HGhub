@@ -44,12 +44,13 @@ pub async fn set_youtube_player(
 #[cfg(target_os = "windows")]
 mod windows {
     use super::Bounds;
-    use std::cell::RefCell;
+    use std::{borrow::Cow, cell::RefCell};
     use tauri::Manager;
     use wry::{
         dpi::{PhysicalPosition, PhysicalSize},
-        http::{header::REFERER, HeaderMap},
-        NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
+        http::Response,
+        NewWindowResponse, Rect, WebContext, WebView, WebViewBuilder, WebViewBuilderExtWindows,
+        WebViewExtWindows,
     };
 
     thread_local! {
@@ -77,8 +78,19 @@ mod windows {
                 }
             }
             slot.replace(None);
-            let url = format!("https://www.youtube-nocookie.com/embed/{id}?playsinline=1");
+            // Serve a tiny local parent page under the app's own identifier. This lets
+            // WebView2 supply the iframe's referrer, including document.referrer.
+            let app_config = window.config();
+            let identity = &app_config.identifier;
+            let (scheme, host) = identity.split_once('.').ok_or("應用識別碼無效")?;
+            let url = format!("https://{identity}/player");
             let destination = url.clone();
+            let route = format!("{scheme}://{host}/player");
+            let html = format!(
+                r#"<!doctype html><html lang="zh-Hant"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>YouTube</title><style>html,body,iframe{{width:100%;height:100%;margin:0;border:0;background:#000;display:block}}</style>
+<iframe title="YouTube" src="https://www.youtube-nocookie.com/embed/{id}?playsinline=1&amp;origin=https%3A%2F%2F{identity}" referrerpolicy="strict-origin-when-cross-origin" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen></iframe></html>"#
+            );
             let profile = window
                 .path()
                 .app_cache_dir()
@@ -86,6 +98,19 @@ mod windows {
                 .join("youtube-webview");
             let mut context = WebContext::new(Some(profile));
             let view = WebViewBuilder::new_with_web_context(&mut context)
+                .with_https_scheme(true)
+                .with_custom_protocol(scheme.to_owned(), move |_, request| {
+                    let response = Response::builder();
+                    if request.method() != "GET" || request.uri().to_string() != route {
+                        return response.status(404).body(Cow::Borrowed(&[][..])).unwrap();
+                    }
+                    response
+                        .header("Content-Type", "text/html; charset=utf-8")
+                        .header("Referrer-Policy", "strict-origin-when-cross-origin")
+                        .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; frame-src https://www.youtube-nocookie.com; base-uri 'none'")
+                        .body(Cow::Owned(html.as_bytes().to_vec()))
+                        .unwrap()
+                })
                 .with_bounds(rect)
                 .with_incognito(true)
                 .with_devtools(false)
@@ -109,11 +134,7 @@ mod windows {
                     .SetAreHostObjectsAllowed(false)
                     .map_err(|e| e.to_string())?;
             }
-            let mut headers = HeaderMap::new();
-            let identity = format!("https://{}/", window.config().identifier);
-            headers.insert(REFERER, identity.parse().map_err(|_| "應用識別碼無效")?);
-            view.load_url_with_headers(&url, headers)
-                .map_err(|e| e.to_string())?;
+            view.load_url(&url).map_err(|e| e.to_string())?;
             slot.replace(Some((id, view)));
             Ok(())
         })
