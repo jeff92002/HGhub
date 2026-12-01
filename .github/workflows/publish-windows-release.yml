@@ -1,0 +1,62 @@
+name: Publish Windows v0.0.14
+
+on:
+  push:
+    branches: [release/windows/v0.0.14]
+
+permissions:
+  contents: read
+
+concurrency: publish-windows-v0.0.14
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.0.14
+      BUILD: '46675887879'
+      COMMIT: 63cbb27858acf76a9b18d89a32a6adba968ff914
+      INSTALLER: HGhub_0.0.14_x64-setup.exe
+      DIGEST: 178cdebd865ffa542385112f1a18bb58c57fe45378b20857315b1b45202e1473
+    steps:
+      - name: Verify the tagged build and installer
+        run: |
+          set -euo pipefail
+          build_info=$(gh api "repos/$GH_REPO/actions/runs/$BUILD")
+          jq -e --arg commit "$COMMIT" '.conclusion == "success" and .head_sha == $commit and .path == ".github/workflows/windows-installer.yml"' <<< "$build_info" >/dev/null
+          gh run download "$BUILD" --name HGhub-Windows-x64 --dir installer
+          printf '%s  %s\n' "$DIGEST" "installer/$INSTALLER" | sha256sum --check
+      - name: Tag the verified application commit
+        run: |
+          set -euo pipefail
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
+          if ! jq -e --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" >/dev/null
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$COMMIT"
+      - name: Publish the Windows installer
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json assets,isDraft,isPrerelease >existing.json 2>/dev/null; then
+            jq -e --arg file "$INSTALLER" --arg hash "sha256:$DIGEST" '
+              (.isDraft == false) and (.isPrerelease == false) and
+              (.assets | length == 1 and any(.[]; .name == $file and .digest == $hash))
+            ' existing.json >/dev/null
+            exit 0
+          fi
+          cat >notes.md <<'NOTES'
+          **Windows x64**
+
+          - 喺分類片單撳封面、片名或者同一行嘅空位，就會彈出選集視窗。揀一集即可播放。
+          - 指住分類列碌滑鼠滾輪，或者撳左右箭嘴，可以查看更多分類。
+          - 「設定 → 網絡 → 域名防護與連線紀錄」預設展開，儲存、重新整理同清空都有清楚嘅按鈕。
+
+          已安裝支援應用程式更新嘅 Windows 版本，可以喺「設定 → 檢查更新」下載。首次安裝請下載下方嘅 x64 安裝檔。
+          NOTES
+          gh release create "$TAG" "installer/$INSTALLER" --verify-tag --latest --title "HGhub $TAG" --notes-file notes.md
