@@ -6,10 +6,11 @@ import { fmtTime } from "../format";
 import { useStore } from "../store";
 import { PlaybackWindowActions } from "./DesktopChrome";
 import { Sheet } from "./ui";
-import VideoSurface, { type VideoHandle } from "./VideoSurface";
+import VideoSurface, { type BufferRange, type VideoHandle } from "./VideoSurface";
 import PlayerControls from "./PlayerControls";
 import PlaybackLock from "./PlaybackLock";
 import { registerBackHandler } from "../back";
+import { useSeekInput } from "../useSeekInput";
 import { useVerticalSwipe } from './useVerticalSwipe';
 import type { PreparedMedia } from "../plugins/client";
 import { IMore, IHeart, IHeartF, IPip, IBack, IBoltF, IChevR, IChevronDown, IChevronUp, IClose, ICommentF, ICompress, IExpand, IList, ILockF, IPauseF, IPlayF, ISearch, ISettings, IVol, IVolMute } from "../icons";
@@ -51,7 +52,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   const [time, setTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [vsize, setVsize] = useState({ w: 0, h: 0 });
-  const [buffered, setBuffered] = useState(0);
+  const [buffered, setBuffered] = useState<BufferRange[]>([]);
   const [playback, setPlayback] = useState<{ key: string; phase: 'loading' | 'playing' | 'paused' }>({ key: playKey, phase: 'loading' });
   const phase = preparing || playback.key !== playKey ? 'loading' : playback.phase;
   const paused = phase === 'paused', waiting = phase === 'loading';
@@ -136,6 +137,10 @@ export default function Feed({media, position, active=true, preparing=false, err
   const effRate = holdSpeed || speedLock ? 2 : rate;
   /* 进度条显示百分比（拖动时用拖动值） */
   const barProgress = barPct ?? (duration ? time / duration : 0);
+  const previewSeek = useSeekInput({
+    time, duration, resetKey: playKey, enabled: preview,
+    onSeek: target => videoRef.current?.seek(target),
+  });
   /* 是否为横屏视频（16:9 等宽大于高） */
   const isLandscapeVideo = vsize.w > vsize.h && vsize.h > 0;
 
@@ -210,7 +215,7 @@ export default function Feed({media, position, active=true, preparing=false, err
   const go=(delta:number)=>{ if(!active || controlsLocked || panel) return; if(preview) delta>0 ? onNext?.() : onPrevious?.(); else delta>0 ? onNextEpisode?.() : onPreviousEpisode?.(); };
   const onTimeTick=(t:number)=>{ if(!barScrub.current && gesture.current?.mode!=="scrub")setTime(t); onPosition(t,videoRef.current?.el()?.duration); };
   const onDurationTick=(d:number)=>setDuration(d);
-  useEffect(()=>{setTime(position);setDuration(0);setErr("");setZoom({scale:1,x:0,y:0,gesturing:false});},[playKey]);
+  useEffect(()=>{setTime(position);setDuration(0);setBuffered([]);setErr("");setZoom({scale:1,x:0,y:0,gesturing:false});},[playKey]);
   useEffect(()=>()=>{clearTapTimer();if(activeRef.current){store.setClean(false);store.setFs(false);}},[]);
   useEffect(()=>{videoRef.current?.rate(effRate);},[effRate,playKey]);
   useEffect(()=>{if(!panel || !active)return;return registerBackHandler(()=>{setPanel(null);return true;},10);},[panel,active]);
@@ -686,10 +691,11 @@ export default function Feed({media, position, active=true, preparing=false, err
                       )}
                       <div className="absolute inset-x-0 z-30 px-4" style={{ bottom: vpLandscape ? 46 : "calc(var(--sab, 0px) + 52px)", height: 26 }}>
                         <div className="relative h-full" style={{ touchAction: "none" }}
-                          onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={onBarUp}>
+                          onPointerDown={onBarDown} onPointerMove={onBarMove} onPointerUp={onBarUp} onPointerCancel={() => {barScrub.current=false;setBarPct(null);}}>
                           <div className={`absolute inset-x-0 bottom-[10px] rounded-full transition-all ${barPct !== null ? "h-[5px]" : "h-[3px]"}`}
                             style={{ background: "rgba(255,255,255,.3)" }}>
-                            <div className="h-full rounded-full bg-white" style={{ width: `${barProgress * 100}%` }} />
+                            {buffered.map(r => <span key={r.start} className="desktop-seek-buffer" style={{left: `${r.start * 100}%`, width: `${(r.end - r.start) * 100}%`}}/>)}
+                            <div className="relative h-full rounded-full bg-white" style={{ width: `${barProgress * 100}%` }} />
                           </div>
                           {barPct !== null && (
                             <div className="absolute left-1/2 -translate-x-1/2 -top-8 px-2.5 py-1 rounded-md hg-chip-strong backdrop-blur-md text-[12px] font-bold tabular-nums whitespace-nowrap">
@@ -799,7 +805,11 @@ export default function Feed({media, position, active=true, preparing=false, err
                 </div>
                 <div className="hg-preview-copy"><h1>{title}</h1><div className="hg-preview-meta"><span>{author}</span>{score!==undefined&&<strong>評分 {score.toFixed(1)}</strong>}</div><button onClick={showDetails} className="hg-preview-synopsis"><span>{description || "發現下一部值得看的故事"}</span><b>展開</b></button></div>
                 <div className="hg-preview-footer"><button className="hg-preview-watch" onClick={showDetails}><IPlayF size={17}/><span>觀看完整作品{episodeCount ? ` · 共 ${episodeCount} 集` : ""}</span><IChevR size={20}/></button>
-                  <input aria-label="預覽進度" type="range" min={0} max={duration||1} step=".1" disabled={!duration} value={Math.min(time,duration||1)} onChange={e=>{videoRef.current?.seek(Number(e.target.value));setTime(Number(e.target.value));}} style={{"--progress":`${barProgress*100}%`} as React.CSSProperties}/>
+                  <input aria-label="預覽進度" type="range" {...previewSeek.inputProps} style={{
+                    ...previewSeek.inputProps.style,
+                    "--progress": `${duration ? previewSeek.time / duration * 100 : 0}%`,
+                    "--buffer-track": buffered.length ? `linear-gradient(to right, transparent 0%, ${buffered.flatMap(r => [`transparent ${r.start*100}%`, `#ffffff66 ${r.start*100}%`, `#ffffff66 ${r.end*100}%`, `transparent ${r.end*100}%`]).join(", ")}, transparent 100%)` : "none",
+                  } as React.CSSProperties}/>
                 </div>
                 {isDesktop&&<div className="hg-preview-pager"><button aria-label="上一個" disabled={!onPrevious} onClick={()=>go(-1)}><IChevronUp size={20}/></button><button aria-label="下一個" disabled={!onNext} onClick={()=>go(1)}><IChevronDown size={20}/></button><small>{queueIndex+1} / {total}</small></div>}
               </>}

@@ -98,7 +98,12 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
   useEffect(() => { if (!active || !fullPlayback || detailOpen) prefetch.clear(); }, [active, fullPlayback, detailOpen, prefetch]);
   const entry = host.library.find(e => libraryKey(e.pluginId, e.mediaId) === libraryKey(plugin.meta.id, mediaId));
   const canPlay = plugin.enabled && ["ready", "unloaded"].includes(plugin.status);
-  const progress = useMemo(() => pluginProgressReporter(plugin.meta.id, mediaId, plugin.methods.includes("progress.report")), [plugin.meta.id, mediaId, plugin.revision]);
+  const progressSourceIds = useRef(host.prefs.progressSourceIds);
+  progressSourceIds.current = host.prefs.progressSourceIds;
+  const supportsProgress = plugin.methods.includes("progress.report");
+  const progress = useMemo(() => pluginProgressReporter(plugin.meta.id, mediaId,
+    () => supportsProgress && progressSourceIds.current.includes(plugin.meta.id)
+  ), [plugin.meta.id, mediaId, supportsProgress, plugin.revision]);
   useEffect(() => () => progress.pause(), [progress]);
   const save = async () => {
     const c = current.current, d = detailRef.current, seconds = position.current;

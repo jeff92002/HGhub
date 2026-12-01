@@ -548,3 +548,8 @@ html.theme-light .article-body { color: rgba(20,24,30,.82); }
 .hg-tabbar button:focus-visible,
 .hg-player-ui button:focus,
 .hg-player-ui button:focus-visible { outline: none; }
+
+html[data-large-text] { --hg-text-scale: 1.25; }
+html[data-large-text] :is(.refined-settings-group, .refined-plugin-detail, .hpp-search) { overflow-wrap: anywhere; }
+html[data-large-text] .settings-select { max-width: 100%; height: auto; }
+html[data-large-text] .plugin-maintenance { flex-wrap: wrap; }

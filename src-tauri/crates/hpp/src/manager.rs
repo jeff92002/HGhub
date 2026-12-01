@@ -802,6 +802,10 @@ impl PluginManager {
             }
         }
     }
+    pub(crate) async fn recent_connections(&self, id: &str) -> Result<Vec<crate::network::Connection>> {
+        Ok(self.get(id).await?.lock().await.network.recent_connections())
+    }
+
     pub async fn logs(&self, id: &str) -> Result<Vec<Value>> {
         let p = self.get(id).await?;
         let p = p.lock().await;

@@ -5,7 +5,7 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   const item={id:'same',title:'可設定封面',type:'movie'};
   const code=`export const meta={id:'fixture.preferences',name:'偏好測試源',version:'1.0.0',protocol:1,allowInsecureHttp:true,defaultHeaders:{'X-Fixture-Token':'local-fixture'}};export default()=>{
     const items=Array.from({length:12},(_,i)=>({id:'item-'+i,title:'測試作品 '+i,type:'movie',cover:${JSON.stringify(base)}+'/cover.svg'}));
-    return {feed:{list(){return {items:items.slice(0,1)}}},catalog:{getCategories(){return [{id:'all',label:'全部作品'}]},list(){return {items}}},media:{getDetail({id}){return {id,title:'測試作品',playlists:[{id:'main',episodes:[{id:'episode',index:1}]}]}},resolvePlayback(){return {streams:[{url:${JSON.stringify(base)}+'/clip.mp4',format:'progressive'}]}}}};};`;
+    return {progress:{report(){}},feed:{list(){return {items:items.slice(0,1)}}},catalog:{getCategories(){return [{id:'all',label:'全部作品'}]},list(){return {items}}},media:{getDetail({id}){return {id,title:'測試作品',playlists:[{id:'main',episodes:[{id:'episode',index:1}]}]}},resolvePlayback(){return {streams:[{url:${JSON.stringify(base)}+'/clip.mp4',format:'progressive'}]}}}};};`;
   const imported=await dispatch({action:'import',params:{code}});assert(imported.ok,JSON.stringify(imported));
   await page.reload();
   const calls=[], errors=[];
@@ -14,6 +14,15 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   const rail=page.getByRole('navigation',{name:'主導航'});
   const settings=()=>rail.getByRole('button',{name:'設定',exact:true}).click();
   await settings();
+  const heading = page.getByRole('heading',{name:'設定',exact:true});
+  const headingSize = () => heading.evaluate(el=>parseFloat(getComputedStyle(el).fontSize));
+  const standard = await headingSize();
+  await page.getByLabel('介面字體',{exact:true}).selectOption('large');
+  assert.equal(await headingSize(), standard * 1.25);
+  await page.reload(); await settings();
+  assert.equal(await headingSize(), standard * 1.25);
+  await page.getByLabel('介面字體',{exact:true}).selectOption('standard');
+  assert.equal(await headingSize(), standard);
   await page.getByLabel('啓動後打開',{exact:true}).selectOption('category');
   await page.getByLabel('每行卡片數',{exact:true}).selectOption('5');
   await page.getByRole('button',{name:'首頁自動播放',exact:true}).click();
@@ -46,7 +55,21 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   await page.getByRole('button',{name:'開始首頁播放',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.1);
   assert(calls.some(c=>c.params?.method==='feed.list'));
+  const reported = () => calls.some(c=>c.params?.method==='progress.report');
   await settings();
+  assert(!reported(), 'playback and leaving the player are private by default');
+  const consent = page.getByRole('button',{name:'向 偏好測試源 回報觀看進度'});
+  await consent.click();
+  await page.reload();
+  await rail.getByRole('button',{name:'首頁',exact:true}).click();
+  await page.getByRole('button',{name:'開始首頁播放',exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.2);
+  await settings();
+  assert(reported(), 'opted-in source receives playback events');
+  await consent.click();
+  const rows = await dispatch({action:'connections.recent',params:{id:'fixture.preferences'}});
+  assert(rows.ok && rows.value.some(c=>c.purpose==='影音' && c.domain==='127.0.0.1'));
+  assert(rows.value.every(c=>Object.keys(c).sort().join(',')==='at,domain,purpose'));
   await page.getByRole('button',{name:/首頁播放片源/}).click();
   await page.getByRole('button',{name:'清空選擇',exact:true}).click();
   await page.getByRole('button',{name:'保存選擇',exact:true}).click();
@@ -88,5 +111,5 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   await mobile.getByRole('checkbox').first().check();
   await mobile.screenshot({path:join(output,'preferences-mobile-history.png')});await context.close();
   assert.deepEqual(errors,[]);
-  report.passed.push('Preferences: persisted startup destinations, gated homepage autoplay, empty source selection, 4/5-column desktop/mobile layouts and width cap, selected history deletion preserving favorites and other sources');
+  report.passed.push('Preferences: persisted text sizing, source consent gates playback reports, domain-only media connection history, persisted startup destinations, gated homepage autoplay, empty source selection, 4/5-column desktop/mobile layouts and width cap, selected history deletion preserving favorites and other sources');
 }

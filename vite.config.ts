@@ -11,6 +11,16 @@ const { version } = JSON.parse(
 
 export default defineConfig({
   plugins: [react(), tailwindcss({ optimize: false }), legacyCss()],
+  css: { postcss: { plugins: [{
+    postcssPlugin: "hghub-text-size",
+    OnceExit(root) {
+      root.walkDecls("font-size", decl => {
+        if (/^(?:[\d.]+(?:px|rem)|var\(--text-[\w-]+\))$/.test(decl.value)) {
+          decl.value = `calc(${decl.value} * var(--hg-text-scale, 1))`;
+        }
+      });
+    },
+  }] } },
   clearScreen: false,
   // 版本号只维护 package.json（CI 会按 tag 改写它），界面里的版本由这里注入，避免写死后漂移
   define: {

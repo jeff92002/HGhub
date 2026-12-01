@@ -9,7 +9,7 @@ type Props = {
   paused: boolean;
   time: number;
   duration: number;
-  buffered?: number;
+  buffered?: import("./VideoSurface").BufferRange[];
   rate: number;
   muted: boolean;
   volume: number;
@@ -36,7 +36,7 @@ type Props = {
 const clock = (s: number) => fmtTime(Math.max(0, s || 0)).padStart(5, "0");
 
 export default function PlayerControls({
-  favorite=false, onFavorite, mobile=false, onEpisodes, onMore, paused, time, duration, buffered = 0, rate, muted, volume, theater = false, fullscreen = false,
+  favorite=false, onFavorite, mobile=false, onEpisodes, onMore, paused, time, duration, buffered = [], rate, muted, volume, theater = false, fullscreen = false,
   visible = true, seekEnabled = true, seekKey, nextDisabled = false, nextTitle = "下一個", onToggle, onSeek, onSeekInteraction, onRate, onMute, onVolume, onPip, onLock, onTheater, onFullscreen, onNext, onPrevious,
 }: Props) {
   const [speedOpen, setSpeedOpen] = useState(false);
@@ -58,7 +58,7 @@ export default function PlayerControls({
       {!mobile&&<div className="hg-player-times"><span>{clock(seek.time)}</span><span>{clock(duration)}</span></div>}
       <div className={`desktop-seek ${seekEnabled ? "is-seekable" : ""}`}>
         <div className="desktop-seek-track">
-          <span className="desktop-seek-buffer" style={{ width: `${Math.min(1, buffered) * 100}%` }} />
+          {buffered.map(r => <span key={r.start} className="desktop-seek-buffer" style={{ left: `${r.start * 100}%`, width: `${(r.end - r.start) * 100}%` }} />)}
           <span className="desktop-seek-played" style={{ width: `${pct}%` }} />
         </div>
         <input aria-label="播放進度" type="range" {...seek.inputProps} />

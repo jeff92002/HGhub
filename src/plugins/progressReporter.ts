@@ -35,9 +35,9 @@ export function createProgressReporter(mediaId: string, send: (report: ProgressR
   };
 }
 
-export function pluginProgressReporter(pluginId: string, mediaId: string, enabled: boolean) {
+export function pluginProgressReporter(pluginId: string, mediaId: string, enabled: () => boolean) {
   return createProgressReporter(mediaId, report => {
-    if (enabled) void pluginCommand("call", {
+    if (enabled()) void pluginCommand("call", {
       id: pluginId, method: "progress.report", args: report, requestId: crypto.randomUUID(),
     }, { notifyAuth: false }).catch(() => {});
   });

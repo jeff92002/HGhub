@@ -13,9 +13,8 @@ export async function testPluginSocial({ page, dispatch, root, base, output, rep
   };
   const openDetail = async () => {
     await rail.getByRole("button", { name: "我的", exact: true }).click();
-    await page.getByRole("button", {name:"收藏",exact:true}).click();
+    await page.getByRole("navigation", {name:"片庫分欄"}).getByRole("button", {name:/^收藏/}).click();
     await page.locator(".hpp-local-entry").filter({ has: page.getByRole("heading", { name: "虛構互動作品", exact: true }) }).getByRole("button", { name: "查看作品", exact: true }).click();
-    await playerPanel(page, '詳情');
     await page.getByRole("heading", { name: "虛構互動作品", exact: true }).first().waitFor();
   };
   await page.reload(); await openDetail();
@@ -32,11 +31,20 @@ export async function testPluginSocial({ page, dispatch, root, base, output, rep
   });
   assert.deepEqual(reports.map(r => [r.episodeId, r.event]), [["ep:one", "start"], ["ep:one", "heartbeat"], ["ep:one", "pause"], ["ep:one", "heartbeat"], ["ep:one", "end"], ["ep:two", "start"], ["ep:two", "pause"]]);
   assert.equal(reports[0].positionSec, 2); assert.equal(reports[0].durationSec, 90); assert.equal(reports[5].positionSec, 4);
-  await chooseEpisode(page, '互動第一集');
+  await page.getByRole('button',{name:'互動第一集',exact:true}).click();
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   await page.evaluate(() => document.querySelector("video").pause());
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole("button", { name: "前往插件登入", exact: true }).count(), 0);
+  assert(!(await events()).some(e => e.method === "progress.report"), "progress is private by default");
+  await page.getByRole("button", {name:"返回",exact:true}).first().click();
+  await rail.getByRole("button",{name:"設定",exact:true}).click();
+  await page.getByRole("button",{name:"向 虛構評論影院 回報觀看進度",exact:true}).click();
+  await page.reload(); await openDetail();
+  await page.getByRole('button',{name:'互動第一集',exact:true}).click();
+  await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
+  await page.evaluate(() => document.querySelector("video").pause());
+  await page.waitForTimeout(300);
   const initialEvents = await events();
   assert(initialEvents.some(e => e.method === "progress.report" && e.args.event === "start" && e.args.episodeId === "ep:one"));
   assert(initialEvents.some(e => e.method === "progress.report" && e.args.event === "pause"));

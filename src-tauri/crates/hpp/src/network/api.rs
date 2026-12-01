@@ -5,7 +5,12 @@ use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 #[derive(Clone, Copy)]
 pub enum Queue {
     Api,
+    Endpoint,
     Media,
+    Image,
+    Subtitle,
+    Playlist,
+    Key,
 }
 
 struct Permits {
@@ -114,7 +119,7 @@ impl Network {
         }
         let host = outgoing.target.host_str().unwrap();
         self.check_cooldown(host)?;
-        let permits = if matches!(queue, Queue::Api) {
+        let permits = if matches!(queue, Queue::Api | Queue::Endpoint) {
             let permits = self.permits(host, cancel).await?;
             self.rate_limit(cancel).await?;
             Some(Arc::new(permits))
@@ -122,6 +127,18 @@ impl Network {
             None
         };
         self.check_cooldown(host)?;
+        self.record_connection(
+            host,
+            match queue {
+                Queue::Api => "API",
+                Queue::Endpoint => "線路探測",
+                Queue::Image => "圖片",
+                Queue::Subtitle => "字幕",
+                Queue::Playlist => "播放清單",
+                Queue::Key => "媒體金鑰",
+                Queue::Media => "影音",
+            },
+        );
         let client = self.client(&outgoing.target, cancel).await?;
         let mut request = client
             .request(outgoing.method, outgoing.target.clone())

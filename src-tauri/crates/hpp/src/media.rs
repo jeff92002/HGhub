@@ -1179,7 +1179,13 @@ async fn proxy_upstream(
             true,
             true,
             r.redirect_headers.clone(),
-            network::Queue::Media,
+            match r.kind.as_str() {
+                "image" => network::Queue::Image,
+                "subtitle" => network::Queue::Subtitle,
+                "playlist" => network::Queue::Playlist,
+                "key" => network::Queue::Key,
+                _ => network::Queue::Media,
+            },
             &session.cancel,
         ),
     )

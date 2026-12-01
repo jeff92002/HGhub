@@ -1,10 +1,21 @@
+#[derive(Clone, serde::Serialize)]
+pub struct UpdateProgress {
+    phase: &'static str,
+    downloaded: u64,
+    total: u64,
+}
+
 #[tauri::command]
-pub async fn install_app_update(app: tauri::AppHandle, tag: String) -> Result<(), String> {
+pub async fn install_app_update(
+    app: tauri::AppHandle,
+    tag: String,
+    on_progress: tauri::ipc::Channel<UpdateProgress>,
+) -> Result<(), String> {
     #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-    return windows::install(app, tag).await;
+    return windows::install(app, tag, on_progress).await;
     #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
     {
-        let _ = (app, tag);
+        let _ = (app, tag, on_progress);
         Err("這個平台請從發佈頁下載更新".into())
     }
 }
@@ -75,7 +86,11 @@ mod windows {
         ))
     }
 
-    pub(super) async fn install(app: tauri::AppHandle, tag: String) -> Result<(), String> {
+    pub(super) async fn install(
+        app: tauri::AppHandle,
+        tag: String,
+        on_progress: tauri::ipc::Channel<super::UpdateProgress>,
+    ) -> Result<(), String> {
         let _guard = INSTALLING.try_lock().map_err(|_| "更新進行中")?;
         let client = Client::builder()
             .user_agent("HGhub-Updater")
@@ -110,6 +125,14 @@ mod windows {
             .await
             .map_err(|_| "GitHub 發佈資料無效")?;
         let (url, size, hash) = installer(&release, &tag, &app.package_info().version)?;
+        let report = |phase, downloaded| {
+            let _ = on_progress.send(super::UpdateProgress {
+                phase,
+                downloaded,
+                total: size,
+            });
+        };
+        report("downloading", 0);
         let mut response = client
             .get(url)
             .send()
@@ -126,6 +149,7 @@ mod windows {
         let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|_| "無法建立暫存檔")?;
         let mut sha = Sha256::new();
         let mut total = 0u64;
+        let mut last_report = std::time::Instant::now();
         while let Some(chunk) = response.chunk().await.map_err(|_| "下載中斷，請重試")? {
             total += chunk.len() as u64;
             if total > size {
@@ -134,12 +158,18 @@ mod windows {
             file.write_all(&chunk)
                 .map_err(|_| "儲存安裝檔失敗，請檢查磁碟空間")?;
             sha.update(&chunk);
+            if last_report.elapsed() >= Duration::from_millis(200) || total == size {
+                report("downloading", total);
+                last_report = std::time::Instant::now();
+            }
         }
+        report("verifying", total);
         if total != size || format!("{:x}", sha.finalize()) != hash {
             return Err("安裝檔校驗失敗，請重新下載".into());
         }
         let path = dir.join("HGhub-update.exe");
         drop(file.persist(&path).map_err(|_| "無法儲存已驗證的安裝檔")?);
+        report("installing", total);
         std::process::Command::new(path)
             .args(["/UPDATE", "/P", "/R"])
             .spawn()

@@ -118,6 +118,7 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
 
 function PluginOptions({ plugin: p, reload, children }: { plugin: InstalledPlugin; reload: () => Promise<void>; children?: ReactNode }) {
   const request = usePluginRequests();
+  const [connections, setConnections] = useState<{at:number;domain:string;purpose:string}[] | null>(null);
   const [settings, setSettings] = useState<Record<string, unknown>>({}), [endpoints, setEndpoints] = useState<Endpoint[]>([]), [logs, setLogs] = useState<unknown[]>([]), [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [probes, setProbes] = useState<{id:string;url:string;ok:boolean;latencyMs:number;status?:number;error?:string}[]>([]);
@@ -140,6 +141,10 @@ function PluginOptions({ plugin: p, reload, children }: { plugin: InstalledPlugi
       setBusy(true);setError("");void request<typeof probes>("endpoint.probe", {id:p.meta.id}).then(setProbes).catch(e=>setError(pluginError(e))).finally(()=>setBusy(false));
     }}>探測站點線路</button></div>}
     {!!probes.length && <ul className="hpp-probes">{probes.map(result=><li key={result.id}>{endpoints.find(e=>e.id===result.id)?.label||result.id} · {result.ok?`可達 · ${result.latencyMs} ms`:result.error||`HTTP ${result.status}`}</li>)}</ul>}
+    <button onClick={() => void request<NonNullable<typeof connections>>("connections.recent", {id:p.meta.id}).then(setConnections).catch(e=>setError(pluginError(e)))}>{connections === null ? "查看最近連線" : "重新整理最近連線"}</button>
+    {connections && <section aria-label="最近連線"><p className="hpp-muted">本次使用期間，插件透過宿主發出的最近 64 次連線嘗試。</p>
+      {connections.length ? <ul>{connections.map((c,i)=><li key={i}><time>{new Date(c.at).toLocaleTimeString()}</time> · {c.domain} · {c.purpose}</li>)}</ul> : <p>暫無連線紀錄。</p>}
+    </section>}
     <button onClick={() => void request<unknown[]>("logs", { id: p.meta.id }).then(setLogs).catch(e => setError(pluginError(e)))}>讀取運行紀錄</button>
     {!!logs.length && <pre className="hpp-logs">{logs.map(x => JSON.stringify(x)).join("\n")}</pre>}{children}</div>
   </div>;

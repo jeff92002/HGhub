@@ -292,6 +292,12 @@ async fn cross_origin_redirects_keep_only_explicitly_safe_headers() {
     })
     .await;
     let seen = fixture.seen.lock().unwrap();
+    let connections = network.recent_connections();
+    assert_eq!(
+        connections.iter().map(|c| (c.domain.as_str(), c.purpose)).collect::<Vec<_>>(),
+        [("127.0.0.2", "API"), ("127.0.0.1", "API")]
+    );
+    assert!(connections.iter().all(|c| c.at > 0));
     let initial = &seen
         .iter()
         .find(|(path, _)| path == "/cross-origin-redirect")

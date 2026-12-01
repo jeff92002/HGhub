@@ -11,12 +11,21 @@ export interface VideoHandle {
   seek: (time: number, source?: string) => void;
   rate: (rate: number) => void; mute: (muted: boolean) => void; volume: (volume: number) => void;
 }
+export type BufferRange = { start: number; end: number };
+export function bufferSnapshot(video: Pick<HTMLVideoElement, "duration" | "buffered">): BufferRange[] {
+  const { buffered, duration } = video;
+  if (!Number.isFinite(duration) || duration <= 0) return [];
+  return Array.from({ length: buffered.length }, (_, i) => ({
+    start: Math.min(1, buffered.start(i) / duration),
+    end: Math.min(1, buffered.end(i) / duration),
+  }));
+}
 interface Props {
   media: PreparedMedia; position: number; active: boolean; autoPlay?: boolean;
   poster?: string; muted: boolean; volume: number; rate: number; fit: "contain" | "cover";
   scale: number; panX: number; panY: number; isGesturing: boolean;
   onClick: () => void; onTime: (t: number) => void; onDuration: (d: number) => void;
-  onSize: (w: number,h: number) => void; onBuffered: (fraction: number) => void;
+  onSize: (w: number,h: number) => void; onBuffered: (ranges: BufferRange[]) => void;
   onBuffer?: (seconds: number) => void;
   onPlaying: () => void; onPause: () => void; onWaiting: () => void;
   onEnded?: () => void; onError: () => void;
@@ -26,6 +35,7 @@ interface Props {
 export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwarded) {
   const ref=useRef<HTMLVideoElement>(null), latest=useRef(props), hls=useRef<Hls|null>(null);
   const playAttempt=useRef(0), wantsPlay=useRef(props.autoPlay!==false);
+  const cancelSeekProbe = useRef<() => void>(() => {});
   latest.current=props;
   const play=()=>{
     const v=ref.current;
@@ -45,7 +55,36 @@ export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwa
   useImperativeHandle(forwarded,()=>({
     el:()=>ref.current, play, pause,
     toggle:()=>{const v=ref.current;if(v?.paused)play();else pause();},
-    seek:(t)=>{const v=ref.current;if(!v || !Number.isFinite(t) || !Number.isFinite(v.duration))return;const target=Math.max(0,Math.min(v.duration-.15,t));hls.current?.startLoad(target);v.currentTime=target;latest.current.onTime(target);},
+    seek: (time) => {
+      const video = ref.current;
+      if (!video || !Number.isFinite(time) || !Number.isFinite(video.duration) || video.duration <= 0) return;
+      cancelSeekProbe.current();
+      const target = Math.max(0, Math.min(video.duration - .15, time));
+      if (Math.abs(target - video.currentTime) < .001) return;
+      const hit = bufferSnapshot(video).some(r => r.start <= target / video.duration && target / video.duration < r.end);
+      const phase = hit ? "buffered" : "unbuffered";
+      const { sessionId } = latest.current.media;
+      const started = performance.now();
+      if (typeof video.requestVideoFrameCallback === "function") {
+        let callback: number;
+        const frame: VideoFrameRequestCallback = (_, metadata) => {
+          if (video.seeking || Math.abs(metadata.mediaTime - video.currentTime) > .5) {
+            callback = video.requestVideoFrameCallback(frame);
+            return;
+          }
+          playbackTiming(sessionId, `seek-${phase}-first-frame`, started);
+        };
+        callback = video.requestVideoFrameCallback(frame);
+        cancelSeekProbe.current = () => video.cancelVideoFrameCallback(callback);
+      } else {
+        const done = () => playbackTiming(sessionId, `seek-${phase}-seeked`, started);
+        video.addEventListener("seeked", done, { once: true });
+        cancelSeekProbe.current = () => video.removeEventListener("seeked", done);
+      }
+      // HLS observes the media element's seek and schedules the necessary segments.
+      video.currentTime = target;
+      latest.current.onTime(target);
+    },
     rate:r=>{if(ref.current)ref.current.playbackRate=r;},mute:m=>{if(ref.current)ref.current.muted=m;},volume:n=>{if(ref.current)ref.current.volume=n;},
   }),[]);
   useEffect(()=>{
@@ -79,12 +118,12 @@ export default forwardRef<VideoHandle, Props>(function VideoSurface(props, forwa
     if(v.requestVideoFrameCallback)firstFrame=v.requestVideoFrameCallback(()=>{if(!disposed){playbackTiming(p.media.sessionId,'first-frame',started);if(p.media.requestedAt!==undefined)playbackTiming(p.media.sessionId,'intent-to-first-frame',p.media.requestedAt);}});
     const expiry=p.media.playback.expiresAt;
     const timer=expiry?window.setTimeout(fail,Math.max(1000,Math.min(2_147_483_647,expiry-Date.now()-5000))):undefined;
-    return()=>{disposed=true;playAttempt.current++;if(firstFrame!==undefined)v.cancelVideoFrameCallback(firstFrame);clearTimeout(timer);activity(false);document.removeEventListener("visibilitychange",visibility);v.removeEventListener("loadedmetadata",metadata);v.removeEventListener("error",fail);v.removeEventListener("playing",playing);v.removeEventListener("pause",paused);v.removeEventListener("ended",finish);v.removeEventListener("timeupdate",timeUpdate);v.removeEventListener("seeked",seeked);hls.current?.destroy();hls.current=null;v.pause();v.removeAttribute("src");v.load();};
+    return()=>{disposed=true;cancelSeekProbe.current();playAttempt.current++;if(firstFrame!==undefined)v.cancelVideoFrameCallback(firstFrame);clearTimeout(timer);activity(false);document.removeEventListener("visibilitychange",visibility);v.removeEventListener("loadedmetadata",metadata);v.removeEventListener("error",fail);v.removeEventListener("playing",playing);v.removeEventListener("pause",paused);v.removeEventListener("ended",finish);v.removeEventListener("timeupdate",timeUpdate);v.removeEventListener("seeked",seeked);hls.current?.destroy();hls.current=null;v.pause();v.removeAttribute("src");v.load();};
   },[props.media.sessionId,props.media.version]);
   useEffect(()=>{const v=ref.current;if(v){v.muted=props.muted;v.volume=props.volume;v.playbackRate=props.rate;}},[props.muted,props.volume,props.rate]);
   useEffect(()=>{if(!props.active||document.hidden){ref.current?.pause();hls.current?.stopLoad();}else if(hls.current)hls.current.startLoad(ref.current?.currentTime||props.position);},[props.active,props.media.sessionId,props.media.version]);
   const dimensions=()=>{const v=ref.current!;if(Number.isFinite(v.duration))latest.current.onDuration(v.duration);if(v.videoWidth)latest.current.onSize(v.videoWidth,v.videoHeight);};
-  const buffered=(v:HTMLVideoElement)=>{props.onBuffered(v.duration&&v.buffered.length?v.buffered.end(v.buffered.length-1)/v.duration:0);let ahead=0;for(let i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=v.currentTime+.1&&v.buffered.end(i)>v.currentTime)ahead=v.buffered.end(i)-v.currentTime;props.onBuffer?.(ahead);};
+  const buffered=(v:HTMLVideoElement)=>{props.onBuffered(bufferSnapshot(v));let ahead=0;for(let i=0;i<v.buffered.length;i++)if(v.buffered.start(i)<=v.currentTime+.1&&v.buffered.end(i)>v.currentTime)ahead=v.buffered.end(i)-v.currentTime;props.onBuffer?.(ahead);};
   return <div className="absolute inset-0 overflow-hidden" onClick={props.onClick}>
     <video ref={ref} playsInline preload="auto" autoPlay={props.autoPlay && props.active} crossOrigin="anonymous" poster={props.poster} className="w-full h-full"
       style={{objectFit:props.fit,transform:`translate(${props.panX}px, ${props.panY}px) scale(${props.scale})`,transition:props.isGesturing?"none":"transform .18s ease"}}

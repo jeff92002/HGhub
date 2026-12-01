@@ -186,6 +186,7 @@ pub async fn dispatch(
                 .endpoint_set(text(p, "id")?, text(p, "endpointId")?)
                 .await?
         ),
+        "connections.recent" => json!(manager.recent_connections(text(p, "id")?).await?),
         "logs" => json!(manager.logs(text(p, "id")?).await?),
         "form.actions" => {
             let method = match text(p, "target")? {

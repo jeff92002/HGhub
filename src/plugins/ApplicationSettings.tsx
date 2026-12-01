@@ -4,7 +4,7 @@ import { IBack, IChevR, IGrid, ISettings, IMoon, ISun, IVolMute, IPlayF, IRefres
 import type { ReactNode } from "react";
 import { Toggle } from "../components/ui";
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { checkAppUpdate, type AppRelease } from "../appUpdates";
 import { useStore, type Tab } from "../store";
 import { APP_VERSION, isMobile, platform } from "../environment";
@@ -40,6 +40,7 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
     </div>
     <div className="flex-1 min-h-0 scroll-y px-4 pt-1 pb-10"><div className="refined-settings-grid"><Notice error={error||app.error}/><div className="refined-settings-column">
       <Section title="外觀"><Setting icon={app.theme==="dark"?<IMoon size={16}/>:<ISun size={16}/>} title="深色外觀" description="切換應用的深色與淺色外觀"><Toggle label="深色外觀" on={app.theme==="dark"} onChange={on=>app.setTheme(on?"dark":"light")}/></Setting>
+        <Setting icon={<IGrid size={16}/>} title="介面字體"><select className="settings-select" aria-label="介面字體" value={host.prefs.largeText ? "large" : "standard"} onChange={e=>host.setPrefs({largeText:e.target.value === "large"})}><option value="standard">標準</option><option value="large">大字</option></select></Setting>
         <Setting icon={<IGrid size={16}/>} title="每行卡片數"><select className="settings-select" aria-label="每行卡片數" value={app.cardColumns} onChange={e=>app.setCardColumns(Number(e.target.value))}><option value={0}>自動</option>{[4,5,6,7,8].map(n=><option value={n} key={n}>{n}</option>)}</select></Setting>
         <Setting icon={<IGrid size={16}/>} title="啓動後打開"><select className="settings-select" aria-label="啓動後打開" value={app.startPage} onChange={e=>app.setStartPage(e.target.value as Tab)}><option value="home">首頁</option><option value="search">搜尋</option><option value="category">分類</option><option value="profile">我的</option></select></Setting>
       </Section>
@@ -49,6 +50,11 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
         <Setting icon={<IVolMute size={16}/>} title="啓動時靜音" description="每次啓動預設靜音，下次啓動生效"><Toggle label="啓動時靜音" on={app.muteOnStartup} onChange={app.setMuteOnStartup}/></Setting>
         <Setting icon={<IPlayF size={16}/>} title="自動播放下一條" description="播完後繼續下一集或下一部作品"><Toggle label="自動播放下一條" on={host.prefs.autoNext} onChange={autoNext=>host.setPrefs({autoNext})}/></Setting>
         <Setting icon={<IRefresh size={16}/>} title="播放失敗後嘗試其他播放流" description="嘗試當前來源可用的其他播放流"><Toggle label="播放失敗後嘗試其他播放流" on={host.prefs.playbackFallback} onChange={playbackFallback=>host.setPrefs({playbackFallback})}/></Setting>
+      </Section>
+      <Section title="觀看進度私隱">
+        <p className="px-3.5 py-3 text-xs text-mut">預設只在本機記住播放位置。開啟後，所選片源可收到影片、集數及播放位置。</p>
+        {host.plugins.filter(p=>p.methods.includes("progress.report")).map(p=><Setting key={p.meta.id} icon={<ILockF size={16}/>} title={p.meta.name} description={p.meta.id}><Toggle label={`向 ${p.meta.name} 回報觀看進度`} on={host.prefs.progressSourceIds.includes(p.meta.id)} onChange={allow=>host.setPrefs({progressSourceIds:allow ? [...new Set([...host.prefs.progressSourceIds,p.meta.id])] : host.prefs.progressSourceIds.filter(id=>id!==p.meta.id)})}/></Setting>)}
+        {!host.plugins.some(p=>p.methods.includes("progress.report")) && <p className="px-3.5 py-3 text-xs text-mut">目前沒有支援進度回報的片源。</p>}
       </Section>
       <Section title="插件與內容">
         <Setting icon={<IRefresh size={16}/>} title="啓動時自動檢查插件更新" description="同一地址的自動檢查至少間隔 24 小時"><Toggle label="啓動時自動檢查插件更新" on={host.updates.policy.checkOnStartup} disabled={clearing} onChange={checkOnStartup=>void updatePolicy({checkOnStartup})}/></Setting>
@@ -68,10 +74,21 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
   </div>;
 }
 
+type UpdateProgress = { phase: "downloading" | "verifying" | "installing"; downloaded: number; total: number };
+const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1);
+function updateStatus(progress: UpdateProgress | null) {
+  if (!progress) return "正在連接 GitHub…";
+  switch (progress.phase) {
+    case "downloading": return `正在下載 ${mb(progress.downloaded)} / ${mb(progress.total)} MB`;
+    case "verifying": return "下載完成，正在核對 SHA-256…";
+    case "installing": return "驗證成功，正在啟動安裝程式…";
+  }
+}
 function AppUpdateSetting() {
   const [checking, setChecking] = useState(false), [opening, setOpening] = useState(false);
   const [message, setMessage] = useState("從 jeff92002/HGhub 檢查正式版本"), [error, setError] = useState("");
   const [release, setRelease] = useState<AppRelease | null>(null);
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => { active.current?.abort(); active.current = null; }, []);
   const check = async () => {
@@ -97,18 +114,22 @@ function AppUpdateSetting() {
   const windows = platform === "windows";
   const update = async () => {
     if (!release?.available || opening) return;
-    setOpening(true); setError("");
+    setOpening(true); setProgress(null); setError("");
     try {
-      if (windows) await invoke<void>("install_app_update", { tag: release.tag });
+      if (windows) {
+        const channel = new Channel<UpdateProgress>();
+        channel.onmessage = setProgress;
+        await invoke<void>("install_app_update", { tag: release.tag, onProgress: channel });
+      }
       else await invoke<void>("open_url", { url: release.url });
     } catch (e) {
       setError(windows ? String(e) : "無法開啟瀏覽器，請重試");
     } finally { setOpening(false); }
   };
   return <div>
-    <Setting icon={<IRefresh size={16}/>} title="檢查更新" description={<span role="status">{message}</span>}>
+    <Setting icon={<IRefresh size={16}/>} title="檢查更新" description={<span role="status">{opening && windows ? updateStatus(progress) : message}</span>}>
       <div className="flex flex-col items-end gap-2 text-[12px] text-primary">
-        {release?.available && (!windows || release.windowsInstaller) && <button className="pressable disabled:opacity-50" disabled={opening || checking} onClick={() => void update()}>{windows ? opening ? "下載及驗證中…" : "下載並安裝" : opening ? "正在開啟…" : "前往發佈頁"}</button>}
+        {release?.available && (!windows || release.windowsInstaller) && <button className="pressable disabled:opacity-50" disabled={opening || checking} onClick={() => void update()}>{windows ? opening ? "更新中…" : "下載並安裝" : opening ? "正在開啟…" : "前往發佈頁"}</button>}
         <button className="pressable disabled:opacity-50" disabled={checking || opening} onClick={() => void check()}>{checking ? "檢查中…" : release ? "重新檢查" : "檢查更新"}</button>
       </div>
     </Setting>

@@ -12,7 +12,7 @@ use reqwest::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
     sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
@@ -60,7 +60,15 @@ impl CookieJars {
     }
 }
 
+#[derive(Clone, Serialize)]
+pub(crate) struct Connection {
+    at: u64,
+    domain: String,
+    purpose: &'static str,
+}
+
 pub struct Network {
+    connections: Mutex<VecDeque<Connection>>,
     pub meta: Meta,
     pub strict_override: Option<bool>,
     jar: Mutex<CookieJars>,
@@ -113,6 +121,7 @@ impl Network {
             strict_override: strict,
             jar: Mutex::new(jar),
             jar_path,
+            connections: Default::default(),
             gate: Arc::new(tokio::sync::Semaphore::new(6)),
             hosts: Default::default(),
             inflight: Default::default(),
@@ -122,6 +131,22 @@ impl Network {
             cooldown,
         })
     }
+    fn record_connection(&self, domain: &str, purpose: &'static str) {
+        let mut history = self.connections.lock().unwrap();
+        if history.len() == 64 {
+            history.pop_back();
+        }
+        history.push_front(Connection {
+            at: now(),
+            domain: domain.to_owned(),
+            purpose,
+        });
+    }
+
+    pub(crate) fn recent_connections(&self) -> Vec<Connection> {
+        self.connections.lock().unwrap().iter().cloned().collect()
+    }
+
     pub fn strict(&self) -> bool {
         self.strict_override
             .unwrap_or_else(network_policy::strict_security)
