@@ -27,6 +27,14 @@ import java.util.UUID
 @Keep
 @TauriPlugin
 class LoginWebViewPlugin(private val activity: Activity) : Plugin(activity) {
+    override fun load(webView: android.webkit.WebView) {
+        if (Build.VERSION.SDK_INT >= 26) {
+            webView.importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        }
+        @Suppress("DEPRECATION")
+        webView.settings.setSavePassword(false)
+    }
+
     private data class Session(val id: String, val invoke: Invoke, val owner: Binder = Binder(),
         var control: Messenger? = null, var cancelled: Boolean = false, var exited: Boolean = false,
         var result: ActivityResult? = null)

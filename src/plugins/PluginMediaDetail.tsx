@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useHost, libraryKey, type LocalProgress } from "./HostContext";
-import { pluginCommand, pluginError, releaseMedia, onPluginAuthSuccess, onPluginAuthFailure, type InstalledPlugin, type PreparedMedia, type PlaybackChoices } from "./client";
+import { pluginCommand, pluginError, releaseMedia, onPluginAuthChange, onPluginAuthFailure, type InstalledPlugin, type PreparedMedia, type PlaybackChoices } from "./client";
 import { NextEpisode } from './nextEpisode';
 import { playbackTiming } from './playbackTiming';
 import { initialPlaybackSelection, rememberPlaybackSelection, type PlaybackSelection } from "./playbackSelection";
@@ -86,24 +86,40 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     stopWarm: sessionId => { void pluginCommand('media.preload.cancel', { sessionId }).catch(() => {}); },
     activate: sessionId => pluginCommand('media.activity', { sessionId, playing: true }),
   }), [plugin.meta.id, plugin.revision, mediaId]);
-  const environmentKey = JSON.stringify(host.plugins.map(p => [p.meta.id, p.revision, p.enabled, p.endpoint?.url]));
-  const preparationKey = (ep: Episode, listId: string | undefined, chosen: PlaybackSelection) => JSON.stringify([environmentKey, mediaId, listId, ep.id, chosen]);
-  useEffect(() => {
-    const clear = () => prefetch.clear();
-    const hidden = () => { if (document.hidden) clear(); };
-    const success = onPluginAuthSuccess(clear), failure = onPluginAuthFailure(clear);
-    window.addEventListener('hpp.changed', clear); document.addEventListener('visibilitychange', hidden);
-    return () => { clear(); success(); failure(); window.removeEventListener('hpp.changed', clear); document.removeEventListener('visibilitychange', hidden); };
-  }, [prefetch, environmentKey]);
-  useEffect(() => { if (!active || !fullPlayback || detailOpen) prefetch.clear(); }, [active, fullPlayback, detailOpen, prefetch]);
-  const entry = host.library.find(e => libraryKey(e.pluginId, e.mediaId) === libraryKey(plugin.meta.id, mediaId));
-  const canPlay = plugin.enabled && ["ready", "unloaded"].includes(plugin.status);
   const progressSourceIds = useRef(host.prefs.progressSourceIds);
   progressSourceIds.current = host.prefs.progressSourceIds;
   const supportsProgress = plugin.methods.includes("progress.report");
   const progress = useMemo(() => pluginProgressReporter(plugin.meta.id, mediaId,
     () => supportsProgress && progressSourceIds.current.includes(plugin.meta.id)
   ), [plugin.meta.id, mediaId, supportsProgress, plugin.revision]);
+  const environmentKey = JSON.stringify(host.plugins.map(p => [p.meta.id, p.revision, p.enabled, p.endpoint?.url]));
+  const preparationKey = (ep: Episode, listId: string | undefined, chosen: PlaybackSelection) => JSON.stringify([environmentKey, mediaId, listId, ep.id, chosen]);
+  useEffect(() => {
+    const clear = () => prefetch.clear();
+    const hidden = () => { if (document.hidden) clear(); };
+    const changed = onPluginAuthChange(id => {
+      clear();
+      const old = session.current;
+      if (id !== plugin.meta.id && id !== old?.providerId) return;
+      sequence.current++;
+      request.cancelAll();
+      playing.current = false;
+      transitioning.current = false;
+      setBusy(false);
+      progress.reset();
+      if (old) releaseMedia(old.sessionId);
+      session.current = null;
+      setMedia(null);
+      setChoices(null);
+      setError("帳戶狀態已更改，請重新播放。");
+    });
+    const failure = onPluginAuthFailure(clear);
+    window.addEventListener('hpp.changed', clear); document.addEventListener('visibilitychange', hidden);
+    return () => { clear(); changed(); failure(); window.removeEventListener('hpp.changed', clear); document.removeEventListener('visibilitychange', hidden); };
+  }, [prefetch, environmentKey, plugin.meta.id, progress, request]);
+  useEffect(() => { if (!active || !fullPlayback || detailOpen) prefetch.clear(); }, [active, fullPlayback, detailOpen, prefetch]);
+  const entry = host.library.find(e => libraryKey(e.pluginId, e.mediaId) === libraryKey(plugin.meta.id, mediaId));
+  const canPlay = plugin.enabled && ["ready", "unloaded"].includes(plugin.status);
   useEffect(() => () => progress.pause(), [progress]);
   const save = async () => {
     const c = current.current, d = detailRef.current, seconds = position.current;

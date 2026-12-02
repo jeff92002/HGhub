@@ -14,7 +14,7 @@ struct Entry {
     start: u64,
     total: u64,
     at: Instant,
-    policy: (u64, bool),
+    policy: (u64, bool, u64, u64),
     request_range: Option<String>,
 }
 #[derive(Default)]
@@ -64,6 +64,19 @@ fn validator(headers: &HeaderMap) -> Option<&axum::http::HeaderValue> {
         .or_else(|| headers.get("last-modified"))
 }
 
+fn cache_policy(session: &Session, resource: &Resource) -> Result<(u64, bool, u64, u64)> {
+    let (network, _, account_epoch) = &session.providers[&resource.provider];
+    if network.account_epoch() != *account_epoch {
+        return Err(PluginError::cancelled());
+    }
+    Ok((
+        crate::proxy::generation(),
+        network.strict(),
+        *account_epoch,
+        network.cookie_generation(),
+    ))
+}
+
 pub(super) async fn cached(
     manager: &Arc<PluginManager>,
     session: &Arc<Session>,
@@ -82,10 +95,7 @@ pub(super) async fn cached(
         lock = session.cache.pending.lock() => lock,
     };
     let index = session.register(resource.clone())?;
-    let policy = (
-        crate::proxy::generation(),
-        session.providers[&resource.provider].0.strict(),
-    );
+    let policy = cache_policy(session, resource)?;
     let entries = {
         let mut entries = session.cache.entries.lock().unwrap();
         entries.retain(|e| e.at.elapsed() < Duration::from_secs(120) && e.policy == policy);
@@ -189,11 +199,7 @@ impl PluginManager {
         if session.playback.load(Ordering::Acquire) {
             return Ok(json!({"bytes":0}));
         }
-        for (owner, (_, revision)) in &session.providers {
-            if self.revision(owner).await? != *revision {
-                return Err(PluginError::cancelled());
-            }
-        }
+        session.validate_providers(self).await?;
         if session.expires_at.is_some_and(|t| t <= now() + 5000) {
             return Err(PluginError::cancelled());
         }
@@ -290,10 +296,7 @@ impl PluginManager {
             .get(index)
             .cloned()
             .ok_or_else(PluginError::cancelled)?;
-        let policy = (
-            crate::proxy::generation(),
-            session.providers[&r.provider].0.strict(),
-        );
+        let policy = cache_policy(session, &r)?;
         if range.is_some() && r.transforms.get(&r.kind).is_some_and(|v| !v.is_null()) {
             return Err(PluginError::new(
                 "UNSUPPORTED",
@@ -365,14 +368,7 @@ impl PluginManager {
         let dynamic = r.kind == "playlist"
             && std::str::from_utf8(&data)
                 .is_ok_and(|text| text.contains("#EXTINF:") && !text.contains("#EXT-X-ENDLIST"));
-        if !data.is_empty()
-            && !dynamic
-            && policy
-                == (
-                    crate::proxy::generation(),
-                    session.providers[&r.provider].0.strict(),
-                )
-        {
+        if !data.is_empty() && !dynamic && policy == cache_policy(session, &r)? {
             // Bound all retained warm data, including already adopted sessions.
             let all = self.sessions.sessions.lock().unwrap();
             let mut retained: usize = all

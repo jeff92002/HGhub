@@ -14,7 +14,10 @@ use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, Mutex, Weak,
+    },
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
@@ -22,9 +25,15 @@ use url::Url;
 
 mod api;
 pub use api::Queue;
+const MAX_COOKIE_COUNT: usize = 3000;
+const MAX_COOKIE_NAME_VALUE_BYTES: usize = 4096;
+const MAX_COOKIE_DOMAIN_BYTES: usize = 253;
+const MAX_COOKIE_PATH_BYTES: usize = 1024;
+const MAX_COOKIE_JAR_BYTES: usize = 5 * 1024 * 1024;
+
 pub(crate) type HeaderNames = HashSet<HeaderName>;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedCookie {
     name: String,
@@ -36,13 +45,34 @@ struct SavedCookie {
     http_only: bool,
     expires_at: Option<u64>,
 }
-#[derive(Clone, Serialize, Deserialize)]
+impl SavedCookie {
+    fn has_valid_fields(&self) -> bool {
+        !self.name.is_empty()
+            && self.name.len() + self.value.len() <= MAX_COOKIE_NAME_VALUE_BYTES
+            && !self.domain.is_empty()
+            && self.domain.len() <= MAX_COOKIE_DOMAIN_BYTES
+            && !self.domain.chars().any(char::is_control)
+            && self.path.starts_with('/')
+            && self.path.len() <= MAX_COOKIE_PATH_BYTES
+            && !self.path.chars().any(|c| c.is_control() || c == ';')
+            && !self
+                .name
+                .chars()
+                .any(|c| c.is_control() || ";= ".contains(c))
+            && !self
+                .value
+                .chars()
+                .any(|c| c.is_control() || c == ';')
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct WebLoginSession {
     generation: String,
     cookies: Vec<SavedCookie>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 struct CookieJars {
     ordinary: Vec<SavedCookie>,
     // Network belongs to a single plugin. URL origins include the scheme and port.
@@ -58,6 +88,17 @@ impl CookieJars {
                 .map(|s| s.cookies.len())
                 .sum::<usize>()
     }
+
+    fn has_valid_fields(&self) -> bool {
+        self.ordinary
+            .iter()
+            .chain(
+                self.web_logins
+                    .values()
+                    .flat_map(|session| session.cookies.iter()),
+            )
+            .all(SavedCookie::has_valid_fields)
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -70,6 +111,7 @@ pub(crate) struct Connection {
 }
 
 pub struct Network {
+    persistence: Arc<crate::store::Persistence>,
     guard: Arc<crate::domain_guard::DomainGuard>,
     pub(crate) host_owner: Option<&'static str>,
     connections: Mutex<VecDeque<Connection>>,
@@ -77,6 +119,8 @@ pub struct Network {
     pub strict_override: Option<bool>,
     jar: Mutex<CookieJars>,
     jar_path: PathBuf,
+    account_epoch: AtomicU64,
+    cookie_generation: AtomicU64,
     gate: Arc<tokio::sync::Semaphore>,
     hosts: Mutex<HashMap<String, Weak<tokio::sync::Semaphore>>>,
     inflight: Mutex<HashMap<String, Arc<api::Flight>>>,
@@ -108,14 +152,24 @@ impl Network {
                 Ordinary(Vec<SavedCookie>),
                 WithWebLogins(CookieJars),
             }
-            match serde_json::from_slice(&std::fs::read(&jar_path)?)
-                .map_err(|_| PluginError::internal("Cookie 存儲損壞"))?
-            {
-                DiskJar::Ordinary(ordinary) => CookieJars {
-                    ordinary,
-                    ..Default::default()
-                },
-                DiskJar::WithWebLogins(jars) => jars,
+            use std::io::Read;
+            let mut encoded = Vec::new();
+            std::fs::File::open(&jar_path)?.take((MAX_COOKIE_JAR_BYTES + 1) as u64).read_to_end(&mut encoded)?;
+            if encoded.len() > MAX_COOKIE_JAR_BYTES {
+                CookieJars::default()
+            } else {
+                let mut jars = match serde_json::from_slice(&encoded)
+                    .map_err(|_| PluginError::internal("Cookie 存儲損壞"))? {
+                    DiskJar::Ordinary(ordinary) => CookieJars { ordinary, ..Default::default() },
+                    DiskJar::WithWebLogins(jars) => jars,
+                };
+                jars.ordinary.retain(SavedCookie::has_valid_fields);
+                jars.web_logins.retain(|_, session| session.cookies.iter().all(SavedCookie::has_valid_fields));
+                if jars.len() <= MAX_COOKIE_COUNT && jars.web_logins.len() <= MAX_COOKIE_COUNT {
+                    jars
+                } else {
+                    CookieJars::default()
+                }
             }
         } else {
             CookieJars::default()
@@ -125,6 +179,9 @@ impl Network {
             strict_override: strict,
             jar: Mutex::new(jar),
             jar_path,
+            account_epoch: AtomicU64::new(0),
+            cookie_generation: AtomicU64::new(0),
+            persistence: Arc::default(),
             connections: Default::default(),
             guard: Default::default(),
             host_owner: None,
@@ -139,6 +196,10 @@ impl Network {
     }
     pub(crate) fn with_guard(mut self, guard: Arc<crate::domain_guard::DomainGuard>) -> Self {
         self.guard = guard;
+        self
+    }
+    pub(crate) fn with_persistence(mut self, persistence: Arc<crate::store::Persistence>) -> Self {
+        self.persistence = persistence;
         self
     }
     fn record_connection(&self, domain: &str, purpose: &'static str, blocked: bool) {
@@ -164,6 +225,18 @@ impl Network {
         self.strict_override
             .unwrap_or_else(network_policy::strict_security)
     }
+    pub(crate) fn account_epoch(&self) -> u64 {
+        self.account_epoch.load(Ordering::Acquire)
+    }
+    pub(crate) fn advance_account_epoch(&self) {
+        self.account_epoch.fetch_add(1, Ordering::AcqRel);
+    }
+    pub(crate) fn cookie_generation(&self) -> u64 {
+        self.cookie_generation.load(Ordering::Acquire)
+    }
+    fn advance_cookie_generation(&self) {
+        self.cookie_generation.fetch_add(1, Ordering::AcqRel);
+    }
     pub fn target(&self, raw: &str) -> Result<Url> {
         crate::model::url(raw, self.meta.allow_insecure_http, false)?;
         network_policy::parse_target_with_mode(raw, self.strict())
@@ -183,7 +256,7 @@ impl Network {
     }
     fn save_jar(&self, jars: &CookieJars) -> Result<()> {
         let count = jars.len();
-        if count > 3000 {
+        if count > MAX_COOKIE_COUNT || !jars.has_valid_fields() {
             return Err(PluginError::invalid("Cookie 數量超限"));
         }
         let encoded = if jars.web_logins.is_empty() {
@@ -192,6 +265,10 @@ impl Network {
             serde_json::to_vec(jars)
         }
         .map_err(|_| PluginError::internal("無法保存 Cookie"))?;
+        if encoded.len() > MAX_COOKIE_JAR_BYTES {
+            return Err(PluginError::new("STORAGE_FULL", "Cookie 存儲已滿"));
+        }
+        let _write = self.persistence.begin_write()?;
         atomic_write(&self.jar_path, &encoded)
     }
     fn parse_cookie(u: &Url, v: Value) -> Result<SavedCookie> {
@@ -226,12 +303,8 @@ impl Network {
             http_only: v["httpOnly"].as_bool().unwrap_or(false),
             expires_at: v["expiresAt"].as_u64(),
         };
-        if c.name.is_empty()
-            || c.name.len() + c.value.len() > 16384
-            || c.name.chars().any(|c| c.is_control() || ";= ".contains(c))
-            || c.value.chars().any(|c| c.is_control() || c == ';')
-        {
-            return Err(PluginError::invalid("Cookie 名稱或值無效"));
+        if !c.has_valid_fields() {
+            return Err(PluginError::invalid("Cookie 屬性無效"));
         }
         Ok(c)
     }
@@ -253,7 +326,7 @@ impl Network {
         if initial.scheme() != "https" || initial.origin() != final_url.origin() {
             return Err(PluginError::invalid("網頁登入必須在起始 HTTPS origin 完成"));
         }
-        if values.len() > 3000 {
+        if values.len() > MAX_COOKIE_COUNT {
             return Err(PluginError::invalid("網頁登入 Cookie 數量無效"));
         }
         let mut cookies = Vec::new();
@@ -277,7 +350,7 @@ impl Network {
         let mut guard = self.jar.lock().unwrap();
         let mut next = guard.clone();
         let origin = initial.origin().ascii_serialization();
-        if !next.web_logins.contains_key(&origin) && next.web_logins.len() >= 3000 {
+        if !next.web_logins.contains_key(&origin) && next.web_logins.len() >= MAX_COOKIE_COUNT {
             return Err(PluginError::invalid("網頁登入站點數量超限"));
         }
         next.web_logins.insert(
@@ -288,7 +361,9 @@ impl Network {
             },
         );
         self.save_jar(&next)?;
+        self.advance_account_epoch();
         *guard = next;
+        self.advance_cookie_generation();
         Ok(())
     }
     pub fn cookies(&self, op: &str, p: Value) -> Result<Value> {
@@ -313,8 +388,11 @@ impl Network {
                 let mut guard = self.jar.lock().unwrap();
                 let mut next = guard.clone();
                 Self::upsert(&mut next.ordinary, c);
-                self.save_jar(&next)?;
-                *guard = next;
+                if next != *guard {
+                    self.save_jar(&next)?;
+                    *guard = next;
+                    self.advance_cookie_generation();
+                }
                 Ok(Value::Null)
             }
             "clear" => {
@@ -327,31 +405,48 @@ impl Network {
                 } else {
                     next.web_logins.clear();
                 }
-                self.save_jar(&next)?;
-                *jar = next;
+                if next != *jar {
+                    self.save_jar(&next)?;
+                    *jar = next;
+                    self.advance_account_epoch();
+                    self.advance_cookie_generation();
+                }
                 Ok(Value::Null)
             }
             _ => Err(PluginError::invalid("未知 Cookie 操作")),
         }
     }
+    #[cfg(test)]
     fn request_cookies(&self, url: &Url, attach: bool) -> (Option<String>, String) {
+        self.request_cookies_at_epoch(url, attach, None)
+            .expect("unbound Cookie lookup cannot fail")
+    }
+    fn request_cookies_at_epoch(
+        &self,
+        url: &Url,
+        attach: bool,
+        expected_account_epoch: Option<u64>,
+    ) -> Result<(Option<String>, String)> {
         let jars = self.jar.lock().unwrap();
+        if expected_account_epoch.is_some_and(|expected| self.account_epoch() != expected) {
+            return Err(PluginError::cancelled());
+        }
         let session = jars.web_logins.get(&url.origin().ascii_serialization());
         let generation = session.map(|s| s.generation.clone());
         if !attach {
-            return (generation, String::new());
+            return Ok((generation, String::new()));
         }
         let cookies = session.map_or(&jars.ordinary, |s| &s.cookies);
         let mut matched: Vec<_> = cookies.iter().filter(|c| Self::matches(c, url)).collect();
         matched.sort_by_key(|c| std::cmp::Reverse(c.path.len()));
-        (
+        Ok((
             generation,
             matched
                 .iter()
                 .map(|c| format!("{}={}", c.name, c.value))
                 .collect::<Vec<_>>()
                 .join("; "),
-        )
+        ))
     }
     fn receive_cookies(
         &self,
@@ -380,7 +475,7 @@ impl Network {
             .web_logins
             .get_mut(&origin)
             .map_or(&mut next.ordinary, |s| &mut s.cookies);
-        let capacity = 3000 - (total - jar.len());
+        let capacity = MAX_COOKIE_COUNT - (total - jar.len());
         for h in headers.get_all("set-cookie") {
             if let Ok(s) = h.to_str() {
                 if let Ok(c) = cookie::Cookie::parse(s.to_string()) {
@@ -415,8 +510,11 @@ impl Network {
         if hidden {
             headers.remove("set-cookie");
         }
-        self.save_jar(&next)?;
-        *guard = next;
+        if next != *guard {
+            self.save_jar(&next)?;
+            *guard = next;
+            self.advance_cookie_generation();
+        }
         Ok(hidden)
     }
     async fn rate_limit(&self, cancel: &CancellationToken) -> Result<()> {
@@ -460,6 +558,7 @@ impl Network {
             .redirect(reqwest::redirect::Policy::none())
             .referer(false)
             .connect_timeout(Duration::from_secs(10))
+            .read_timeout(Duration::from_secs(20))
             .pool_idle_timeout(Duration::from_secs(45))
             .pool_max_idle_per_host(6)
             .user_agent("HGhub/HPP-dev")
@@ -492,6 +591,51 @@ impl Network {
         queue: Queue,
         cancel: &CancellationToken,
     ) -> Result<Response> {
+        self.request_inner(
+            raw, method, headers, body, cookies, follow, redirect_headers, queue, cancel, None,
+        )
+        .await
+    }
+    pub(crate) async fn request_at_account_epoch(
+        &self,
+        raw: &str,
+        method: Method,
+        headers: HeaderMap,
+        body: Option<Vec<u8>>,
+        cookies: bool,
+        follow: bool,
+        redirect_headers: HeaderNames,
+        queue: Queue,
+        cancel: &CancellationToken,
+        account_epoch: u64,
+    ) -> Result<Response> {
+        self.request_inner(
+            raw,
+            method,
+            headers,
+            body,
+            cookies,
+            follow,
+            redirect_headers,
+            queue,
+            cancel,
+            Some(account_epoch),
+        )
+        .await
+    }
+    async fn request_inner(
+        &self,
+        raw: &str,
+        method: Method,
+        headers: HeaderMap,
+        body: Option<Vec<u8>>,
+        cookies: bool,
+        follow: bool,
+        redirect_headers: HeaderNames,
+        queue: Queue,
+        cancel: &CancellationToken,
+        account_epoch: Option<u64>,
+    ) -> Result<Response> {
         let mut target = self.target(raw)?;
         let initial = target.origin();
         let mut explicit = headers;
@@ -505,6 +649,7 @@ impl Network {
                 explicit.clone(),
                 body.clone(),
                 cookies,
+                account_epoch,
             )?;
             let response = self.send(outgoing, queue, cancel).await?;
             if let Some(next) =
@@ -717,7 +862,8 @@ impl Network {
                     return Err(PluginError::invalid("請求 body 超過 1 MiB"));
                 }
             }
-            let follow = body.is_none() && v["redirect"] != "manual";
+            let follow = matches!(method, Method::GET | Method::HEAD)
+                && body.is_none() && v["redirect"] != "manual";
             let max = v["maxBytes"]
                 .as_u64()
                 .unwrap_or(2 * 1024 * 1024)

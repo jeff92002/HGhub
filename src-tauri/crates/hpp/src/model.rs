@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Meta {
     pub id: String,
@@ -44,7 +44,7 @@ pub struct Meta {
 fn source_kind() -> String {
     "source".into()
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Requirement {
     pub r#type: String,
     pub name: String,
@@ -181,27 +181,71 @@ pub fn validate_setting(s: &Value, v: &Value) -> Result<()> {
         Err(PluginError::invalid("設定值類型、範圍或選項無效"))
     }
 }
-pub fn url(raw: &str, allow_http: bool, external: bool) -> Result<()> {
-    if raw.len() > 8192 || raw.chars().any(char::is_control) {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalUrl {
+    pub canonical: String,
+    pub scheme: String,
+    pub host: Option<String>,
+}
+fn bidi_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061c}'
+            | '\u{200e}'
+            | '\u{200f}'
+            | '\u{202a}'..='\u{202e}'
+            | '\u{2066}'..='\u{2069}'
+    )
+}
+fn external_ed2k_body(raw: &str) -> Option<&str> {
+    raw.split_once("://").and_then(|(scheme, body)| {
+        (scheme.eq_ignore_ascii_case("ed2k") && body.starts_with('|') && body.ends_with("|/"))
+            .then_some(body)
+    })
+}
+pub fn external_url(raw: &str) -> Result<ExternalUrl> {
+    if raw.len() > 8192
+        || raw.chars().any(char::is_control)
+        || raw.chars().any(bidi_format)
+    {
         return Err(PluginError::invalid("資源地址無效"));
     }
     // eD2k uses a pipe-delimited link body, not a URL authority/host.
-    if external
-        && raw.split_once("://").is_some_and(|(scheme, body)| {
-            scheme.eq_ignore_ascii_case("ed2k") && body.starts_with('|') && body.ends_with("|/")
-        })
+    if let Some(body) = external_ed2k_body(raw) {
+        return Ok(ExternalUrl {
+            canonical: format!("ed2k://{body}"),
+            scheme: "ed2k".into(),
+            host: None,
+        });
+    }
+    let target = url::Url::parse(raw).map_err(|_| PluginError::invalid("需要絕對資源地址"))?;
+    if !matches!(
+        target.scheme(),
+        "http" | "https" | "magnet" | "ed2k" | "rtsp" | "rtmp"
+    ) || !target.username().is_empty()
+        || target.password().is_some()
     {
-        return Ok(());
+        return Err(PluginError::invalid("資源地址協議或認證資訊不合法"));
+    }
+    let canonical = target.to_string();
+    if canonical.len() > 8192 {
+        return Err(PluginError::invalid("資源地址無效"));
+    }
+    Ok(ExternalUrl {
+        canonical,
+        scheme: target.scheme().into(),
+        host: target.host_str().map(String::from),
+    })
+}
+pub fn url(raw: &str, allow_http: bool, external: bool) -> Result<()> {
+    if external {
+        return external_url(raw).map(|_| ());
+    }
+    if raw.len() > 8192 || raw.chars().any(char::is_control) {
+        return Err(PluginError::invalid("資源地址無效"));
     }
     let u = url::Url::parse(raw).map_err(|_| PluginError::invalid("需要絕對資源地址"))?;
-    let valid = if external {
-        matches!(
-            u.scheme(),
-            "http" | "https" | "magnet" | "ed2k" | "rtsp" | "rtmp"
-        )
-    } else {
-        u.scheme() == "https" || allow_http && u.scheme() == "http"
-    };
+    let valid = u.scheme() == "https" || allow_http && u.scheme() == "http";
     if !valid || !u.username().is_empty() || u.password().is_some() {
         return Err(PluginError::invalid("資源地址協議或認證資訊不合法"));
     }
@@ -458,8 +502,15 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
         if !matches!(kind, "media" | "page" | "external") || resolver && kind == "page" {
             return Err(PluginError::internal("無效流類型或遞歸解析"));
         }
-        url(&required(&s, "url")?, http, kind == "external")?;
-        if kind == "media"
+        let is_page = kind == "page";
+        let is_media = kind == "media";
+        let raw_url = required(&s, "url")?;
+        if kind == "external" {
+            s.insert("url".into(), Value::String(external_url(&raw_url)?.canonical));
+        } else {
+            url(&raw_url, http, false)?;
+        }
+        if is_media
             && !matches!(
                 s.get("format").and_then(Value::as_str),
                 Some("hls" | "progressive" | "dash")
@@ -467,7 +518,7 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
         {
             return Err(PluginError::internal("直接流缺少 format"));
         }
-        if kind != "page" {
+        if !is_page {
             s.remove("resolverHeaders");
         }
         for key in ["label", "serverId", "resolverId"] {

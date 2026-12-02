@@ -3,8 +3,10 @@
   "use strict";
   const syncNative = globalThis.__hppSync;
   const sendNative = globalThis.__hppSend;
+  const abortNative = globalThis.__hppAbort;
   const finishNative = globalThis.__hppFinish;
   const scopes = new Map(), pending = new Map(), promiseScopes = new WeakMap(), stack = [];
+  const maxHostOperationsPerCall = 32, maxHostOperationsPerPlugin = 64;
   let current = null, serial = 0, plugin = null, factoryMode = false;
   const codes = new Set(["AUTH_REQUIRED","AUTH_INVALID","AUTH_EXPIRED","NOT_FOUND","CONTENT_LOCKED","RATE_LIMITED","UPSTREAM_ERROR","UPSTREAM_CHANGED","INTERACTION_REQUIRED","NETWORK","TIMEOUT","CANCELLED","INVALID_ARGUMENT","UNSUPPORTED","INTERNAL","STORAGE_FULL"]);
   const retryableCodes = new Set(["AUTH_REQUIRED","AUTH_EXPIRED","RATE_LIMITED","UPSTREAM_ERROR","INTERACTION_REQUIRED","NETWORK","TIMEOUT","STORAGE_FULL","INTERNAL"]);
@@ -62,18 +64,29 @@
   }
   function host(op, params, signal) {
     const s = scope(), owner = current, id = String(++serial);
+    let owned = 0;
+    for (const operation of pending.values()) if (operation.owner === owner) owned++;
+    if (owned >= maxHostOperationsPerCall || pending.size >= maxHostOperationsPerPlugin) {
+      const promise = Promise.reject(new PluginError("RATE_LIMITED", "宿主操作數量已達上限"));
+      promiseScopes.set(promise, owner); return promise;
+    }
     let cleanup = () => {};
     const promise = new Promise((resolve,reject) => {
+      const raw = JSON.stringify(pack(params));
       if (signal?.aborted) { reject(new PluginError("CANCELLED", "請求已取消")); return; }
       const abort = () => {
         if (!pending.has(id)) return;
-        pending.delete(id); sendNative(JSON.stringify({ kind:"abort", id, scope:owner }));
-        cleanup(); reject(new PluginError("CANCELLED", "請求已取消"));
+        pending.delete(id); abortNative(id);
+        cleanup(); if (scopes.has(owner)) reject(new PluginError("CANCELLED", "請求已取消"));
       };
       signal?.addEventListener("abort", abort);
       cleanup = () => signal?.removeEventListener("abort", abort);
       pending.set(id, { resolve,reject,owner,cleanup });
-      sendNative(JSON.stringify({ kind:"request", id, scope:owner, op, params:pack(params) }));
+      const rejected = sendNative(id, owner, op, raw);
+      if (rejected) {
+        pending.delete(id); cleanup();
+        try { unwrap(rejected); } catch (error) { reject(error); }
+      }
     });
     promiseScopes.set(promise, owner); return promise;
   }
@@ -133,9 +146,9 @@
   }
   function clearTimeout(id){timers.get(id)?.c.abort();timers.delete(id);}
   function clean(owner){
-    for(const[id,t]of timers)if(t.owner===owner)clearTimeout(id);
-    for(const[id,p]of pending)if(p.owner===owner){pending.delete(id);p.cleanup();p.reject(new PluginError("CANCELLED","調用已結束"));sendNative(JSON.stringify({kind:"abort",id,scope:owner}));}
     scopes.delete(owner);
+    for(const[id,t]of timers)if(t.owner===owner)clearTimeout(id);
+    for(const[id,p]of pending)if(p.owner===owner){pending.delete(id);p.cleanup();abortNative(id);}
   }
   function errorValue(e){return e instanceof PluginError?{code:e.code,message:e.message,retryable:e.retryable,retryAfterSec:e.retryAfterSec,details:e.details}:{code:"INTERNAL",message:"插件執行失敗",details:{message:String(e?.stack||e)}};}
   const methods={media:["getDetail","resolvePlayback","listEpisodes","matchUrl"],live:["getGroups","listChannels","resolve","getProgrammes"],articles:["list","getDetail"],resolver:["resolve"],search:["search","getFilters","suggest","trending"],home:["getSections","listSection"],catalog:["getCategories","list","getFilters"],feed:["list"],endpoints:["list"],auth:["getMethods","submit","getProfile","logout"],ui:["getActions","submit"],library:["listMedia","listFolders","listFollowing"],progress:["report"],updates:["check"],comments:["list","send","like"],interact:["like","favorite","follow"]};
@@ -197,7 +210,7 @@
       if (state) state.deadline = value;
     },
     deliver(id,response){const p=pending.get(id);if(!p)return;pending.delete(id);p.cleanup();if(!scopes.has(p.owner))return;const before=current;current=p.owner;try{p.resolve(unwrap(response));}catch(e){p.reject(e);}finally{current=before;}},
-    cancel(id){const s=scopes.get(id);if(s){s.controller.abort();clean(id);}},
+    cancel(id){const s=scopes.get(id);if(s){scopes.delete(id);s.controller.abort();clean(id);}},
     dispose(){for(const id of [...scopes.keys()])clean(id);current=null;if(typeof plugin?.dispose==="function")plugin.dispose();},
     pack,unpack
   };

@@ -403,6 +403,7 @@ interface UserProfile {
    └─ 抛 AUTH_INVALID    → 宿主在表单内展示错误消息
 ```
 
+- 开始及结束登录提交或退出登录时，关闭旧播放会话。源和解析器各自的账号状态均参与检查；切换账号后请重新准备播放。
 - 插件自行取得的令牌可保存到 `hg.storage`，也可依赖普通 Cookie 罐。宿主不保存用户输入的密码。
 - 若支持 `webview` 特性，可提供无 `form` 的登录方式。用户点击后，插件在 `auth.submit` 里调用 `hg.webview.open`。宿主管理该插件的同源登录会话，插件向账号接口读取 `UserProfile`。[网页登录流程](04-host-api.md#12-hgwebview可选)
 - `getProfile`：用已保存的会话取回资料；未登录返回 `null`；会话失效抛 `AUTH_EXPIRED`。

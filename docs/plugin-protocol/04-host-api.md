@@ -92,7 +92,7 @@ interface HttpResponse<T> {
 | 请求 | 行为 |
 | --- | --- |
 | `redirect: "manual"` | 不跟随；3xx 响应原样返回，`headers.location` 可读 |
-| 带请求体（`POST` 等） | 恒按 `manual` 处理，避免重复提交 |
+| 带请求体，或方法不是 GET / HEAD | 恒按 `manual` 处理，避免重复提交 |
 | 其他 | 跟随，至多 5 跳；每跳重新过网络规则 |
 
 重定向跨 origin 时只保留 `redirectHeaders` 明确列出的头；`Cookie`、`Authorization`、
@@ -402,3 +402,5 @@ new hg.PluginError(code: ErrorCode, message?: string, options?: {
 
 `hg.PluginError` 是 `Error` 的子类，实例带有 `code`、`retryable`、`retryAfterSec`、`details`。
 语义与错误码见 [02 §8](02-runtime.md)。
+
+每插件的普通 Cookie 与网页登录 Cookie 共用 3000 项及序列化后 5 MiB 上限。单个名称与值合计最多 4096 字节，域名最多 253 字节，路径最多 1024 字节。升级时跳过超出文件容量的旧罐，可能需要重新登录。

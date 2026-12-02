@@ -17,6 +17,24 @@ mod android_login;
 #[cfg(target_os = "android")]
 mod android_documents;
 use tauri::Manager;
+#[cfg(target_os = "windows")]
+fn disable_main_autofill(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings4;
+    use windows::core::Interface;
+    let window = app.get_webview_window("main").ok_or("找不到主視窗")?;
+    let (send, receive) = std::sync::mpsc::channel();
+    window.with_webview(move |view| {
+        let result = (|| unsafe {
+            let settings = view.controller().CoreWebView2()?.Settings()?.cast::<ICoreWebView2Settings4>()?;
+            settings.SetIsPasswordAutosaveEnabled(false)?;
+            settings.SetIsGeneralAutofillEnabled(false)
+        })();
+        let _ = send.send(result);
+    })?;
+    receive.recv()??;
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
@@ -58,6 +76,13 @@ pub fn run() {
         )
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+                std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&dir)?;
+                std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+            }
+            #[cfg(not(unix))]
             std::fs::create_dir_all(&dir)?;
             network_policy::bind_security(&dir);
             hghub_hpp::proxy::bind(&dir);
@@ -66,6 +91,8 @@ pub fn run() {
             // plugin command; eager initialization would expose an incorrect env.
             #[cfg(target_os = "macos")]
             macos_titlebar::create_main_window(app)?;
+            #[cfg(target_os = "windows")]
+            disable_main_autofill(app)?;
             #[cfg(desktop)]
             window_state::restore(app)?;
             Ok(())

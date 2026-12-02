@@ -88,7 +88,9 @@ impl PluginManager {
         Self::with_mode(root, None)
     }
     pub fn with_mode(root: PathBuf, strict: Option<bool>) -> Result<Self> {
-        std::fs::create_dir_all(&root)?;
+        crate::store::private_dir(&root)?;
+        #[cfg(unix)]
+        crate::store::migrate_private_files(&root)?;
         let domain_guard = Arc::new(crate::domain_guard::DomainGuard::open(&root.join(".domain-rules.json"))?);
         let cooldown: Arc<Mutex<HashMap<String, Instant>>> = Default::default();
         let mut plugins = BTreeMap::new();
@@ -120,19 +122,15 @@ impl PluginManager {
                 .and_then(|code| runtime::inspect(&code));
             let mut error = None;
             match recovered {
-                Ok(meta) if meta.id == indexed.id => {
-                    if serde_json::to_value(&meta).unwrap()
-                        != serde_json::to_value(&indexed).unwrap()
-                    {
-                        entry.usable = false;
-                    }
-                    entry.meta = meta;
+                Ok(meta) if meta == indexed => {}
+                Ok(_) => {
+                    entry.usable = false;
+                    error = Some(PluginError::invalid("插件資料與安裝記錄不一致，請重新匯入"));
                 }
-                Ok(_) => error = Some(PluginError::invalid("插件檔案與索引身份不一致")),
                 Err(e) => error = Some(e),
             }
             let mut installed =
-                Self::installed(root.join(&indexed.id), entry, strict, cooldown.clone(), domain_guard.clone())?;
+                Self::installed(root.join(&indexed.id), entry, strict, cooldown.clone(), domain_guard.clone(), Arc::default())?;
             installed.error = error;
             plugins.insert(indexed.id, Arc::new(tokio::sync::Mutex::new(installed)));
         }
@@ -207,16 +205,17 @@ impl PluginManager {
         strict: Option<bool>,
         cooldown: Arc<Mutex<HashMap<String, Instant>>>,
         guard: Arc<crate::domain_guard::DomainGuard>,
+        persistence: Arc<crate::store::Persistence>,
     ) -> Result<Installed> {
-        std::fs::create_dir_all(&dir)?;
+        crate::store::private_dir(&dir)?;
         Ok(Installed {
             network: Arc::new(Network::new(
                 entry.meta.clone(),
                 dir.clone(),
                 strict,
                 cooldown,
-            )?.with_guard(guard)),
-            store: Arc::new(Store::open(dir.join("storage.json"))?),
+            )?.with_guard(guard).with_persistence(persistence.clone())),
+            store: Arc::new(Store::open_with_persistence(dir.join("storage.json"), persistence)?),
             entry,
             worker: None,
             logs: Default::default(),
@@ -577,7 +576,7 @@ impl PluginManager {
             self.updater.revoke(&meta.id)?;
         }
         let dir = self.root.join(&meta.id);
-        std::fs::create_dir_all(&dir)?;
+        crate::store::private_dir(&dir)?;
         let file = dir.join("plugin.js");
         if let Some(previous) = previous {
             atomic_write(
@@ -608,7 +607,8 @@ impl PluginManager {
                 w.stop_and_wait().await?;
             }
         }
-        let mut p = Self::installed(dir.clone(), entry, self.strict, self.cooldown.clone(), self.domain_guard.clone())?;
+        let persistence = old_guard.as_ref().map(|old| old.store.persistence.clone()).unwrap_or_default();
+        let mut p = Self::installed(dir.clone(), entry, self.strict, self.cooldown.clone(), self.domain_guard.clone(), persistence)?;
         if let Some(old) = old_guard.as_ref() {
             p.store = old.store.clone();
         }
@@ -688,23 +688,23 @@ impl PluginManager {
     pub async fn remove(&self, id: &str) -> Result<()> {
         let _mutation = self.mutation.lock().await;
         let p = self.get(id).await?;
-        self.updater.revoke(id)?;
-        {
-            let p = p.lock().await;
-            if let Some(w) = &p.worker {
-                w.stop();
-            }
-            self.sessions.release_plugin(id);
-        }
-        self.plugins.write().await.remove(id);
-        self.save().await?;
-        // The ID was validated on import/load; resolved target must remain an immediate child.
         let target = self.root.join(id).canonicalize()?;
-        let root = self.root.canonicalize()?;
-        if target.parent() != Some(root.as_path()) {
+        if target.parent() != Some(self.root.canonicalize()?.as_path()) {
             return Err(PluginError::invalid("插件目錄越界"));
         }
+        self.updater.revoke(id)?;
+        {
+            let mut plugin = p.lock().await;
+            plugin.retired = true;
+            plugin.store.persistence.retire()?;
+            self.sessions.release_plugin(id);
+            if let Some(worker) = plugin.worker.take() {
+                worker.stop_and_wait().await?;
+            }
+        }
         std::fs::remove_dir_all(target)?;
+        self.plugins.write().await.remove(id);
+        self.save().await?;
         Ok(())
     }
     pub async fn call_transfer(
@@ -729,7 +729,7 @@ impl PluginManager {
         }
         crate::forms::validate_params(method, &params.json())?;
         let plugin = self.get(id).await?;
-        let (w, meta, logs) = {
+        let (w, meta, logs, network) = {
             let mut p = plugin.lock().await;
             let full = p.worker.is_none();
             let w = self.initialize(&mut p, full).await?;
@@ -745,8 +745,13 @@ impl PluginManager {
                 };
                 fields.insert("codecs".into(), Transfer::from_json(json!(w.media.codecs)));
             }
-            (w, p.entry.meta.clone(), p.logs.clone())
+            (w, p.entry.meta.clone(), p.logs.clone(), p.network.clone())
         };
+        let account_transition = matches!(method, "auth.submit" | "auth.logout");
+        if account_transition {
+            network.advance_account_epoch();
+            self.sessions.release_plugin(id);
+        }
         let result = w
             .call_scoped(
                 request_id.clone(),
@@ -755,13 +760,17 @@ impl PluginManager {
                 meta.budget(method),
                 user_auth && method == "auth.submit",
             )
-            .await
-            .map_err(|mut e| {
-                if matches!(e.code.as_str(), "AUTH_REQUIRED" | "AUTH_EXPIRED") {
-                    e.plugin_id = Some(id.into());
-                }
-                e
-            })?;
+            .await;
+        if account_transition {
+            network.advance_account_epoch();
+            self.sessions.release_plugin(id);
+        }
+        let result = result.map_err(|mut e| {
+            if matches!(e.code.as_str(), "AUTH_REQUIRED" | "AUTH_EXPIRED") {
+                e.plugin_id = Some(id.into());
+            }
+            e
+        })?;
         if method == "transformResource" {
             result.validate(8 * 1024 * 1024)?;
             return Ok(result);
@@ -884,6 +893,14 @@ impl PluginManager {
         };
         self.save().await?;
         Ok(info)
+    }
+    pub(crate) async fn playback_provider(&self, id: &str) -> Result<(Arc<Network>, String, u64)> {
+        let plugin = self.get(id).await?;
+        let mut installed = plugin.lock().await;
+        // A lazy first start assigns a fresh revision. Snapshot it only after initialization.
+        let full = installed.worker.is_none();
+        self.initialize(&mut installed, full).await?;
+        Ok((installed.network.clone(), installed.revision.clone(), installed.network.account_epoch()))
     }
     pub(crate) async fn network(&self, id: &str) -> Result<Arc<Network>> {
         let p = self.get(id).await?;

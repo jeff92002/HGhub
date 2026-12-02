@@ -47,9 +47,13 @@ impl Network {
         mut headers: HeaderMap,
         body: Option<Vec<u8>>,
         cookies: bool,
+        account_epoch: Option<u64>,
     ) -> Result<Outgoing> {
-        let (generation, cookie) =
-            self.request_cookies(&target, cookies && !headers.contains_key("cookie"));
+        let (generation, cookie) = self.request_cookies_at_epoch(
+            &target,
+            cookies && !headers.contains_key("cookie"),
+            account_epoch,
+        )?;
         if !cookie.is_empty() {
             headers.insert(
                 "cookie",
@@ -232,6 +236,7 @@ impl Network {
                 headers.clone(),
                 body.clone(),
                 cookies,
+                None,
             )?;
             let response = self.shared_hop(outgoing, follow, max, cancel).await?;
             if let Some(next) =

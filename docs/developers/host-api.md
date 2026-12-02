@@ -74,3 +74,7 @@ const encoded = hg.codec.base64Encode(ciphertext);
 备用线路用 servers；按 serverId 只解析当前线路。有效期为 Unix 毫秒；reason:refresh 必须更新地址。不要用 index 猜跨来源同一集，也不要用上游 resumeSec 覆盖宿主本地进度。
 
 完整签名见[宿主 API](../plugin-protocol/04-host-api.md)、[内容模型](../plugin-protocol/05-content-model.md)与[媒体传输](../plugin-protocol/09-media-transport.md)。类型表示设计契约，实际缺口见[支持状态](status.md)。
+
+每插件的普通 Cookie 与网页登录 Cookie 共用 3000 项及序列化后 5 MiB 上限。单个名称与值合计最多 4096 字节，域名最多 253 字节，路径最多 1024 字节。升级时跳过超出文件容量的旧罐，可能需要重新登录。
+
+自动跳转仅适用于没有请求体的 GET 和 HEAD。后台宿主操作的数量与容量见[运行时限额](../plugin-protocol/02-runtime.md)。

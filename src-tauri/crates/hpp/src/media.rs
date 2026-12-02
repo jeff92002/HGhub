@@ -55,12 +55,53 @@ impl Drop for Foreground {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
+// A paused downstream cannot keep an upstream socket and transfer slot forever.
+fn transfer_body(
+    body: Body,
+    permit: tokio::sync::OwnedSemaphorePermit,
+    foreground: Option<Foreground>,
+    cancel: CancellationToken,
+    idle: Duration,
+) -> Body {
+    let (sender, receiver) = tokio::sync::mpsc::channel(1);
+    tokio::spawn(async move {
+        let _lease = (permit, foreground);
+        let mut stream = body.into_data_stream();
+        loop {
+            let slot = tokio::select! {
+                _ = cancel.cancelled() => break,
+                result = tokio::time::timeout(idle, sender.reserve()) => match result {
+                    Ok(Ok(slot)) => slot,
+                    _ => break,
+                },
+            };
+            let next = tokio::select! {
+                _ = cancel.cancelled() => break,
+                _ = sender.closed() => break,
+                result = tokio::time::timeout(idle, stream.next()) => result,
+            };
+            match next {
+                Ok(Some(Ok(bytes))) => slot.send(Ok(bytes)),
+                Ok(Some(Err(error))) => { slot.send(Err(std::io::Error::other(error))); break; }
+                Ok(None) => break,
+                Err(_) => {
+                    slot.send(Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "媒體傳送逾時")));
+                    break;
+                }
+            }
+        }
+    });
+    Body::from_stream(futures_util::stream::unfold(receiver, |mut receiver| async move {
+        receiver.recv().await.map(|chunk| (chunk, receiver))
+    }))
+}
+
 struct Session {
     version: u64,
     refresh_input: Option<refresh::Input>,
     prepared: Mutex<Option<PreparedMedia>>,
     playback: AtomicBool,
-    providers: BTreeMap<String, (Arc<Network>, String)>,
+    providers: BTreeMap<String, (Arc<Network>, String, u64)>,
     cancel: CancellationToken,
     resources: Mutex<Resources>,
     expires_at: Option<u64>,
@@ -180,6 +221,7 @@ impl Hash for Resource {
         self.kind.hash(state);
         self.context.fingerprint.hash(state);
     }
+
 }
 impl Resources {
     fn register(&mut self, resource: Resource) -> Result<usize> {
@@ -338,12 +380,33 @@ impl Drop for MediaSessions {
     }
 }
 impl Session {
+    async fn validate_providers(&self, manager: &PluginManager) -> Result<()> {
+        for (owner, (network, revision, account_epoch)) in &self.providers {
+            if network.account_epoch() != *account_epoch
+                || !manager.revision(owner).await.is_ok_and(|v| v == *revision)
+                || network.account_epoch() != *account_epoch
+            {
+                return Err(PluginError::cancelled());
+            }
+        }
+        Ok(())
+    }
     fn register(&self, resource: Resource) -> Result<usize> {
         self.resources.lock().unwrap().register(resource)
     }
 }
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn idle_media_body_releases_slot_without_a_downstream_read() {
+        let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let permit = gate.clone().acquire_owned().await.unwrap();
+        let pending = futures_util::stream::pending::<std::io::Result<axum::body::Bytes>>();
+        let _body = super::transfer_body(axum::body::Body::from_stream(pending), permit, None,
+            tokio_util::sync::CancellationToken::new(), std::time::Duration::from_millis(10));
+        let _next = tokio::time::timeout(std::time::Duration::from_secs(2), gate.acquire()).await.unwrap().unwrap();
+    }
+
     use super::*;
 
     #[test]
@@ -590,11 +653,13 @@ impl PluginManager {
         }
         let base = MediaSessions::start(self).await?;
         let meta = self.meta(plugin_id).await?;
+        let network = self.network(plugin_id).await?;
         let providers = BTreeMap::from([(
             plugin_id.into(),
             (
-                self.network(plugin_id).await?,
+                network.clone(),
                 self.revision(plugin_id).await?,
+                network.account_epoch(),
             ),
         )]);
         let session = Arc::new(Session {
@@ -626,6 +691,7 @@ impl PluginManager {
             )?)?;
             urls.push(format!("{base}/hpp/{id}/{index}"));
         }
+        session.validate_providers(self).await?;
         let mut all = self.sessions.sessions.lock().unwrap();
         if all.len() >= 64 {
             return Err(PluginError::new("RATE_LIMITED", "媒體會話數量超限"));
@@ -726,13 +792,7 @@ impl PluginManager {
         };
         let base = MediaSessions::start(self).await?;
         let mut providers = BTreeMap::new();
-        providers.insert(
-            plugin_id.to_string(),
-            (
-                self.network(plugin_id).await?,
-                self.revision(plugin_id).await?,
-            ),
-        );
+        providers.insert(plugin_id.to_string(), self.playback_provider(plugin_id).await?);
         let mut playback = self
             .call(
                 plugin_id,
@@ -835,13 +895,7 @@ impl PluginManager {
             };
             provider = resolver.meta.id.clone();
             choices["resolverRoute"]["selectedId"] = json!(provider);
-            providers.insert(
-                provider.clone(),
-                (
-                    self.network(&provider).await?,
-                    self.revision(&provider).await?,
-                ),
-            );
+            providers.insert(provider.clone(), self.playback_provider(&provider).await?);
             let resolver_server_id = selection.resolver_servers.get(&provider).cloned();
             let resolver_headers =
                 network::non_credential_headers(&selected["resolverHeaders"])?;
@@ -891,7 +945,9 @@ impl PluginManager {
             playback["streams"] = resolved["streams"].clone();
         }
         if selected["kind"] == "external" {
-            choices["external"] = json!({"pluginId":provider,"url":selected["url"],"app":selected["external"]["app"],"mime":selected["external"]["mime"],"expiresAt":playback["expiresAt"]});
+            let destination = crate::model::external_url(selected["url"].as_str().unwrap())?;
+            choices["external"] = json!({"pluginId":provider,"pluginName":self.meta(&provider).await?.name,
+                "scheme":destination.scheme,"host":destination.host,"url":destination.canonical,"app":selected["external"]["app"],"mime":selected["external"]["mime"],"expiresAt":playback["expiresAt"]});
             let mut e = PluginError::new("INTERACTION_REQUIRED", "該流需要在外部應用中打開");
             e.playback_choices = Some(choices);
             return Err(e);
@@ -981,6 +1037,7 @@ impl PluginManager {
         }
         playback["subtitles"] = json!(subtitles);
         playback.as_object_mut().unwrap().remove("streams");
+        session.validate_providers(self).await?;
         let mut all = self.sessions.sessions.lock().unwrap();
         if replacement.is_none() && all.len() >= 64 {
             return Err(PluginError::new(
@@ -1071,11 +1128,7 @@ async fn serve_resource(
                 }
             }
         }
-        for (owner, (_, revision)) in &session.providers {
-            if !manager.revision(owner).await.is_ok_and(|v| v == *revision) {
-                return Err(PluginError::cancelled());
-            }
-        }
+        session.validate_providers(&manager).await?;
         if session.expires_at.is_some_and(|t| t <= now()) {
             return Err(PluginError::new(
                 "AUTH_EXPIRED",
@@ -1106,12 +1159,9 @@ async fn serve_resource(
         };
         let response = proxy(&manager, &session, &id, resource, method, headers).await?;
         let (parts, body) = response.into_parts();
-        // Keep the permit for the streamed body, not only until response headers.
-        let stream = body.into_data_stream().map(move |chunk| {
-            let _keep = (&permit, &foreground);
-            chunk
-        });
-        Ok(Response::from_parts(parts, Body::from_stream(stream)))
+        Ok(Response::from_parts(parts, transfer_body(
+            body, permit, foreground, session.cancel.clone(), Duration::from_secs(20),
+        )))
     }
     .await;
     cors(result.unwrap_or_else(|e| {
@@ -1150,7 +1200,7 @@ async fn proxy_upstream(
     incoming: HeaderMap,
     buffer_limit: usize,
 ) -> Result<Response<Body>> {
-    let network = &session.providers[&r.provider].0;
+    let (network, _, account_epoch) = &session.providers[&r.provider];
     let transform = r.transforms.get(&r.kind).filter(|v| !v.is_null());
     let buffered =
         r.kind == "playlist" || r.subtitle_format.as_deref() == Some("srt") || transform.is_some();
@@ -1167,7 +1217,7 @@ async fn proxy_upstream(
     }
     let upstream = tokio::time::timeout(
         Duration::from_secs(20),
-        network.request(
+        network.request_at_account_epoch(
             &r.url,
             if buffered {
                 Method::GET
@@ -1187,6 +1237,7 @@ async fn proxy_upstream(
                 _ => network::Queue::Media,
             },
             &session.cancel,
+            *account_epoch,
         ),
     )
     .await

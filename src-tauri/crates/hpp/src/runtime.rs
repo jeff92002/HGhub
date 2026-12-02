@@ -28,6 +28,111 @@ use tokio_util::sync::CancellationToken;
 const PRELUDE: &str = include_str!("prelude.js");
 const PUMP_JOB_LIMIT: usize = 16;
 const PUMP_QUANTUM: Duration = Duration::from_millis(2);
+const MAX_HOST_OPERATIONS_PER_CALL: usize = 32;
+const MAX_HOST_OPERATIONS_PER_PLUGIN: usize = 64;
+const MAX_HOST_OPERATION_BYTES_PER_CALL: usize = 64 * 1024 * 1024;
+const MAX_HOST_OPERATION_BYTES_PER_PLUGIN: usize = 64 * 1024 * 1024;
+
+#[derive(Clone, Copy, Default)]
+struct HostOperationUsage {
+    count: usize,
+    bytes: usize,
+}
+
+struct HostOperationReservation {
+    scope: String,
+    bytes: usize,
+}
+
+#[derive(Default)]
+struct HostOperationBudget {
+    operations: HashMap<String, HostOperationReservation>,
+    scopes: HashMap<String, HostOperationUsage>,
+    total: HostOperationUsage,
+}
+
+impl HostOperationBudget {
+    fn reserve(&mut self, id: &str, scope: &str, bytes: usize) -> Result<()> {
+        if self.operations.contains_key(id) {
+            return Err(PluginError::invalid("宿主操作 ID 重複"));
+        }
+        let scope_usage = self.scopes.get(scope).copied().unwrap_or_default();
+        if scope_usage.count >= MAX_HOST_OPERATIONS_PER_CALL
+            || self.total.count >= MAX_HOST_OPERATIONS_PER_PLUGIN
+        {
+            return Err(PluginError::new(
+                "RATE_LIMITED",
+                "宿主操作數量已達上限",
+            ));
+        }
+        if bytes > MAX_HOST_OPERATION_BYTES_PER_CALL
+            || scope_usage.bytes + bytes > MAX_HOST_OPERATION_BYTES_PER_CALL
+            || self.total.bytes + bytes > MAX_HOST_OPERATION_BYTES_PER_PLUGIN
+        {
+            return Err(PluginError::new(
+                "RATE_LIMITED",
+                "宿主操作資料已達上限",
+            ));
+        }
+        self.operations.insert(
+            id.to_string(),
+            HostOperationReservation {
+                scope: scope.to_string(),
+                bytes,
+            },
+        );
+        self.scopes.insert(
+            scope.to_string(),
+            HostOperationUsage {
+                count: scope_usage.count + 1,
+                bytes: scope_usage.bytes + bytes,
+            },
+        );
+        self.total.count += 1;
+        self.total.bytes += bytes;
+        Ok(())
+    }
+
+    fn release(&mut self, id: &str) {
+        let Some(operation) = self.operations.remove(id) else {
+            return;
+        };
+        self.total.count -= 1;
+        self.total.bytes -= operation.bytes;
+        let remove_scope = {
+            let usage = self
+                .scopes
+                .get_mut(&operation.scope)
+                .expect("host operation scope must exist");
+            usage.count -= 1;
+            usage.bytes -= operation.bytes;
+            usage.count == 0
+        };
+        if remove_scope {
+            self.scopes.remove(&operation.scope);
+        }
+    }
+
+    fn clear(&mut self) {
+        self.operations.clear();
+        self.scopes.clear();
+        self.total = HostOperationUsage::default();
+    }
+}
+
+enum HostMessage {
+    Request {
+        id: String,
+        scope: String,
+        op: String,
+        params: Transfer,
+    },
+    Abort {
+        id: String,
+    },
+}
+
+
 type Tokens = Arc<Mutex<HashMap<String, CancellationToken>>>;
 struct Engine {
     api: Persistent<Object<'static>>,
@@ -35,7 +140,8 @@ struct Engine {
     context: Context,
     runtime: Runtime,
     native: Rc<RefCell<Native>>,
-    outgoing: Rc<RefCell<Vec<Value>>>,
+    outgoing: Rc<RefCell<Vec<HostMessage>>>,
+    host_operations: Rc<RefCell<HostOperationBudget>>,
     finished: Rc<RefCell<Vec<(String, String)>>>,
     slice: Rc<RefCell<Instant>>,
     initialization_deadline: Rc<RefCell<Option<Instant>>>,
@@ -54,6 +160,7 @@ impl Engine {
         let context = Context::full(&runtime).map_err(|e| PluginError::internal(e.to_string()))?;
         let native = Rc::new(RefCell::new(Native::new(logs)));
         let outgoing = Rc::new(RefCell::new(Vec::new()));
+        let host_operations = Rc::new(RefCell::new(HostOperationBudget::default()));
         let finished = Rc::new(RefCell::new(Vec::new()));
         let slice = Rc::new(RefCell::new(Instant::now()));
         let initialization_deadline = Rc::new(RefCell::new(None::<Instant>));
@@ -69,6 +176,7 @@ impl Engine {
             let disposing = disposing.clone();
             let owner = owner.clone();
             let interrupted = interrupted.clone();
+            let tokens = tokens.clone();
             runtime.set_interrupt_handler(Some(Box::new(move || {
                 let active_call_expired = call_deadlines
                     .borrow()
@@ -81,11 +189,7 @@ impl Engine {
                                 .borrow()
                                 .is_some_and(|deadline| Instant::now() >= deadline)
                             || active_call_expired
-                            || tokens
-                                .lock()
-                                .unwrap()
-                                .get(&*owner.borrow())
-                                .is_some_and(CancellationToken::is_cancelled));
+                            || (!owner.borrow().is_empty() && tokens.lock().unwrap().get(&*owner.borrow()).is_none_or(CancellationToken::is_cancelled)));
                 if stop {
                     interrupted.store(true, Ordering::Relaxed);
                 }
@@ -111,12 +215,63 @@ impl Engine {
                     )?,
                 )?;
                 let q = outgoing.clone();
+                let host_budget = host_operations.clone();
                 ctx.globals().set(
                     "__hppSend",
-                    Function::new(ctx.clone(), move |s: String| {
-                        if let Ok(v) = serde_json::from_str(&s) {
-                            q.borrow_mut().push(v);
-                        }
+                    Function::new(
+                        ctx.clone(),
+                        move |id: String,
+                              scope: String,
+                              op: String,
+                              raw: String|
+                              -> String {
+                            let result = (|| {
+                                let bytes = id
+                                    .len()
+                                    .checked_add(scope.len())
+                                    .and_then(|size| size.checked_add(op.len()))
+                                    .and_then(|size| size.checked_add(raw.len()))
+                                    .ok_or_else(|| {
+                                        PluginError::new(
+                                            "RATE_LIMITED",
+                                            "宿主操作資料已達上限",
+                                        )
+                                    })?;
+                                host_budget.borrow_mut().reserve(&id, &scope, bytes)?;
+                                let params = serde_json::from_str::<Transfer>(&raw)
+                                    .map_err(|_| PluginError::invalid("無效宿主參數"))
+                                    .and_then(|params| {
+                                        params.validate(8 * 1024 * 1024)?;
+                                        Ok(params)
+                                    });
+                                match params {
+                                    Ok(params) => {
+                                        q.borrow_mut().push(HostMessage::Request {
+                                            id,
+                                            scope,
+                                            op,
+                                            params,
+                                        });
+                                        Ok(())
+                                    }
+                                    Err(error) => {
+                                        host_budget.borrow_mut().release(&id);
+                                        Err(error)
+                                    }
+                                }
+                            })();
+                            match result {
+                                Ok(()) => String::new(),
+                                Err(error) => response(Err(error)),
+                            }
+                        },
+                    )?,
+                )?;
+                let q = outgoing.clone();
+                ctx.globals().set(
+                    "__hppAbort",
+                    Function::new(ctx.clone(), move |id: String| {
+                        q.borrow_mut().push(HostMessage::Abort { id });
                     })?,
                 )?;
                 let q = finished.clone();
@@ -127,7 +282,7 @@ impl Engine {
                     })?,
                 )?;
                 let api: Object = ctx.eval(PRELUDE)?;
-                for name in ["__hppSync", "__hppSend", "__hppFinish"] {
+                for name in ["__hppSync", "__hppSend", "__hppAbort", "__hppFinish"] {
                     ctx.globals().remove(name)?;
                 }
                 Ok(Persistent::save(&ctx, api))
@@ -150,6 +305,9 @@ impl Engine {
             })();
             if let Ok(owner) = result {
                 if !hook_interrupted.load(Ordering::Relaxed) {
+                    if !owner.is_empty() && !tokens.lock().unwrap().contains_key(&owner) {
+                        hook_interrupted.store(true, Ordering::Relaxed);
+                    }
                     *active.borrow_mut() = owner;
                 }
             } else {
@@ -163,6 +321,7 @@ impl Engine {
             runtime,
             native,
             outgoing,
+            host_operations,
             finished,
             slice,
             initialization_deadline,
@@ -262,7 +421,7 @@ impl Engine {
                 .with(|ctx| promise.clone().restore(&ctx)?.result::<T>().transpose())
                 .map_err(|e| self.error(e))?;
             if let Some(value) = value {
-                return Ok(value);
+                if !self.runtime.is_job_pending() { return Ok(value); }
             }
             self.pump().map_err(|error| {
                 if self.shutdown.load(Ordering::Relaxed) {
@@ -341,6 +500,8 @@ impl Engine {
         let started = Instant::now();
         for job in 0..PUMP_JOB_LIMIT {
             if !self.runtime.is_job_pending()
+                || !self.finished.borrow().is_empty()
+                || self.interrupted.load(Ordering::Relaxed)
                 || (job > 0 && started.elapsed() >= PUMP_QUANTUM)
             {
                 break;
@@ -360,12 +521,18 @@ impl Engine {
                 })
             })?;
         }
+        if self.interrupted.load(Ordering::Relaxed) {
+            self.initialized.set(false);
+            return Err(PluginError::timeout());
+        }
         Ok(())
     }
 }
 
 #[cfg(test)]
 mod initialization_tests;
+#[cfg(test)]
+mod host_operation_tests;
 #[cfg(test)]
 mod lifecycle_tests;
 impl Drop for Engine {
@@ -473,7 +640,9 @@ impl Worker {
             let run = async move {
                 let make = || {
                     let e = Engine::new(logs.clone(), token_map.clone(), stop.clone())?;
-                    e.inspect(&source)?;
+                    if e.inspect(&source)? != meta {
+                        return Err(PluginError::invalid("插件身份或設定與安裝時不一致"));
+                    }
                     let methods = e.install(
                         &meta,
                         &settings,
@@ -494,7 +663,8 @@ impl Worker {
                 let mut calls: HashMap<String, Call> = HashMap::new();
                 let mut queue: VecDeque<Call> = VecDeque::new();
                 let mut tasks: HashMap<String, (String, CancellationToken)> = HashMap::new();
-                let (done_tx, mut done_rx) = mpsc::unbounded_channel::<(u64, String, HostReply)>();
+                let (done_tx, mut done_rx) =
+                    mpsc::channel::<(u64, String, HostReply)>(MAX_HOST_OPERATIONS_PER_PLUGIN);
                 let mut generation = 0u64;
                 let mut failures = 0;
                 let mut idle = Instant::now();
@@ -504,6 +674,7 @@ impl Worker {
                         command=receiver.recv()=>match command{Some(Command::Call(c))=>{queue.push_back(c);idle=Instant::now();},None=>break},
                         Some((epoch,id,result))=done_rx.recv()=>{
                             if epoch == generation {
+                                engine.host_operations.borrow_mut().release(&id);
                                 if let Some((owner, token)) = tasks.remove(&id) {
                                     if let Some(call) = calls.get_mut(&owner) {
                                         if !token.is_cancelled() && !stop.load(Ordering::Relaxed) {
@@ -593,7 +764,12 @@ impl Worker {
                             calls.insert(id, c);
                         }
                     }
-                    let pump = engine.pump();
+                    let pump = if calls.is_empty() && engine.runtime.is_job_pending() {
+                        engine.initialized.set(false);
+                        Err(PluginError::internal("插件調用結束後仍有背景工作"))
+                    } else {
+                        engine.pump()
+                    };
                     if pump.is_err() || engine.interrupted.load(Ordering::Relaxed) {
                         let owner = engine.owner.borrow().clone();
                         let reason = pump.err().unwrap_or_else(PluginError::timeout);
@@ -627,6 +803,7 @@ impl Worker {
                         for (_, (_, t)) in tasks.drain() {
                             t.cancel();
                         }
+                        engine.host_operations.borrow_mut().clear();
                         generation += 1;
                         if failures >= 3 {
                             break;
@@ -677,15 +854,21 @@ impl Worker {
                     }
                     let messages = std::mem::take(&mut *engine.outgoing.borrow_mut());
                     for msg in messages {
-                        let id = msg["id"].as_str().unwrap_or("").to_string();
-                        let scope = msg["scope"].as_str().unwrap_or("").to_string();
-                        if msg["kind"] == "abort" {
-                            if let Some((_, t)) = tasks.remove(&id) {
-                                t.cancel();
+                        let (id, scope, op, params) = match msg {
+                            HostMessage::Request {
+                                id,
+                                scope,
+                                op,
+                                params,
+                            } => (id, scope, op, params),
+                            HostMessage::Abort { id } => {
+                                if let Some((_, token)) = tasks.get(&id) {
+                                    token.cancel();
+                                }
+                                continue;
                             }
-                            continue;
-                        }
-                        if msg["op"] == "webview.open" {
+                        };
+                        if op == "webview.open" {
                             let open = (|| {
                                 let provider = web_login
                                     .clone()
@@ -703,10 +886,6 @@ impl Worker {
                                         "該插件已有登入窗口",
                                     ));
                                 }
-                                let params: Transfer =
-                                    serde_json::from_value(msg["params"].clone())
-                                        .map_err(|_| PluginError::invalid("無效網頁登入參數"))?;
-                                params.validate(8 * 1024 * 1024)?;
                                 Ok((
                                     provider,
                                     Arc::new(LoginRequest::parse(params.json(), &network)?),
@@ -714,6 +893,7 @@ impl Worker {
                             })();
                             match open {
                                 Err(error) => {
+                                    engine.host_operations.borrow_mut().release(&id);
                                     let _ = engine.invoke("deliver", (id, response(Err(error))));
                                 }
                                 Ok((provider, request)) => {
@@ -735,17 +915,20 @@ impl Worker {
                                             v = tokio::time::timeout(Duration::from_secs(request.timeout_sec), future) => v.unwrap_or_else(|_| Err(PluginError::timeout()))
                                         };
                                         close.cancel();
-                                        let _ = done.send((
-                                            epoch,
-                                            id,
-                                            HostReply::Login(request, result),
-                                        ));
+                                        let _ = done
+                                            .send((
+                                                epoch,
+                                                id,
+                                                HostReply::Login(request, result),
+                                            ))
+                                            .await;
                                     });
                                 }
                             }
                             continue;
                         }
                         let Some(c) = calls.get(&scope) else {
+                            engine.host_operations.borrow_mut().release(&id);
                             continue;
                         };
                         let cancel = c.cancel.child_token();
@@ -756,19 +939,15 @@ impl Worker {
                         let epoch = generation;
                         tokio::spawn(async move {
                             let result = async {
-                                let p: Transfer = serde_json::from_value(msg["params"].clone())
-                                    .map_err(|_| PluginError::invalid("無效宿主參數"))?;
-                                p.validate(8 * 1024 * 1024)?;
-                                let op = msg["op"].as_str().unwrap_or("");
                                 if op == "http" {
-                                    network.fetch(p, cancel.clone()).await
+                                    network.fetch(params, cancel.clone()).await
                                 } else if let Some(op) = op.strip_prefix("storage.") {
-                                    store.operation(op, &p)
+                                    store.operation(op, &params)
                                 } else if let Some(op) = op.strip_prefix("cookies.") {
-                                    network.cookies(op, p.json()).map(Transfer::from_json)
+                                    network.cookies(op, params.json()).map(Transfer::from_json)
                                 } else if op == "sleep" {
                                     tokio::time::sleep(Duration::from_millis(
-                                        p.json()["ms"].as_u64().unwrap_or(0).min(60000),
+                                        params.json()["ms"].as_u64().unwrap_or(0).min(60000),
                                     ))
                                     .await;
                                     Ok(Transfer::Null)
@@ -777,7 +956,9 @@ impl Worker {
                                 }
                             };
                             let result = tokio::select! {biased; _=cancel.cancelled()=>Err(PluginError::cancelled()),r=result=>r};
-                            let _ = done.send((epoch, id, HostReply::Operation(result)));
+                            let _ = done
+                                .send((epoch, id, HostReply::Operation(result)))
+                                .await;
                         });
                     }
                     tasks.retain(|_, (_, t)| !t.is_cancelled());

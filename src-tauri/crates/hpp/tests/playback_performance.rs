@@ -41,6 +41,21 @@ async fn fixture(
     let data = match uri.path() {
         "/root.m3u8" => b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=10000\nvideo.m3u8\n".to_vec(),
         "/video.m3u8" => b"#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:10,\none.m4s\n#EXTINF:10,\ntwo.m4s\n#EXT-X-ENDLIST\n".to_vec(),
+        "/account.mp4" => {
+            let cookie = headers
+                .get("cookie")
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or("");
+            vec![if cookie.contains("account=B") {
+                b'B'
+            } else if cookie.contains("account=A2") {
+                b'R'
+            } else if cookie.contains("account=A") {
+                b'A'
+            } else {
+                b'?'
+            }; SIZE]
+        }
         "/movie.mp4" | "/changed.mp4" | "/ignored.mp4" | "/slow.mp4" => (0..SIZE).map(|i| if changed { 255 } else { (i % 251) as u8 }).collect(),
         _ => b"fixture".to_vec(),
     };
@@ -290,5 +305,140 @@ resolvePlayback({{mediaId}}){{return {{streams:[{{url:'{base}/'+(mediaId==='hls'
         }
         manager.sessions.release(&media.session_id);
     }
+    server.abort();
+}
+
+#[tokio::test]
+async fn account_transition_revokes_capability_and_cookie_rotation_drops_warm_bytes() {
+    let seen: Seen = Default::default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route("/*path", any(fixture))
+        .with_state(seen.clone());
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .await
+        .unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let manager = Arc::new(PluginManager::with_mode(dir.path().into(), Some(false)).unwrap());
+    let source = format!(
+        r#"
+export const meta={{id:'fixture.account-context',name:'Account context',version:'1.0.0',protocol:1,allowInsecureHttp:true}};
+export default hg=>{{
+  const setAccount=account=>hg.cookies.set({{url:'{base}',cookie:{{name:'account',value:account,path:'/'}}}});
+  return {{
+    media:{{
+      getDetail({{id}}){{return {{id,title:'Account media',playlists:[{{id:'main',episodes:[{{id:'one',index:1}}]}}]}};}},
+      resolvePlayback(){{return {{streams:[{{url:'{base}/account.mp4',format:'progressive'}}]}};}}
+    }},
+    auth:{{
+      getMethods(){{return {{methods:[{{id:'account',label:'Account',form:{{fields:[{{key:'account',type:'text',required:true}}]}}}}]}};}},
+      async submit({{values}}){{await setAccount(values.account);return {{status:'ok',user:{{id:values.account,name:values.account}}}};}},
+      async getProfile(){{const cookies=await hg.cookies.get({{url:'{base}'}});const account=cookies.find(cookie=>cookie.name==='account')?.value;return account?{{id:account,name:account}}:null;}},
+      async logout(){{await hg.cookies.clear({{url:'{base}'}});}}
+    }},
+    ui:{{
+      getActions(){{return [{{id:'rotate',label:'Rotate',form:{{fields:[]}}}}];}},
+      async submit(){{await setAccount('A2');return {{status:'ok'}};}}
+    }}
+  }};
+}};
+"#
+    );
+    manager.import_code(source, None, false).await.unwrap();
+    manager
+        .call(
+            "fixture.account-context",
+            "auth.submit",
+            json!({"methodId":"account","values":{"account":"A"}}),
+            "login-a".into(),
+        )
+        .await
+        .unwrap();
+    let media = manager
+        .prepare_media(
+            "fixture.account-context",
+            json!({"mediaId":"one","episodeId":"one","reason":"preload"}),
+            0,
+            None,
+            "prepare-a".into(),
+        )
+        .await
+        .unwrap();
+    manager.preload_media(&media.session_id, 0.0).await.unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let account_a = client
+        .get(&media.url)
+        .header("range", "bytes=0-1023")
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(account_a.iter().all(|byte| *byte == b'A'));
+
+    manager
+        .call(
+            "fixture.account-context",
+            "ui.submit",
+            json!({"actionId":"rotate","values":{}}),
+            "rotate-cookie".into(),
+        )
+        .await
+        .unwrap();
+    let rotated = client
+        .get(&media.url)
+        .header("range", "bytes=0-1023")
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(
+        rotated.iter().all(|byte| *byte == b'R'),
+        "a Cookie mutation must not reuse bytes warmed under the previous jar generation"
+    );
+
+    manager
+        .call(
+            "fixture.account-context",
+            "auth.submit",
+            json!({"methodId":"account","values":{"account":"B"}}),
+            "login-b".into(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(client.get(&media.url).send().await.unwrap().status(), 404);
+    let replacement = manager
+        .prepare_media(
+            "fixture.account-context",
+            json!({"mediaId":"one","episodeId":"one","reason":"play"}),
+            0,
+            None,
+            "prepare-b".into(),
+        )
+        .await
+        .unwrap();
+    let account_b = client
+        .get(&replacement.url)
+        .header("range", "bytes=0-1023")
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(
+        account_b.iter().all(|byte| *byte == b'B'),
+        "the replacement session must fetch the generic URL only with account B"
+    );
+    manager.sessions.release(&replacement.session_id);
     server.abort();
 }

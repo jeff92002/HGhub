@@ -16,6 +16,100 @@ const MAX_HTML_HANDLES: usize = 16 * 1024;
 const MAX_HTML_SELECTION_RESULTS: usize = 4 * 1024;
 const HTML_DOCUMENT_BASE_CHARGE: usize = 64 * 1024;
 const HTML_HANDLE_CHARGE: usize = 128;
+// Reserve copied text/name storage plus conservative node, attribute, and index overhead.
+const HTML_SOURCE_BYTE_CHARGE: usize = 2;
+const HTML_MARKUP_CHARGE: usize = 1024;
+const HTML_ATTRIBUTE_CHARGE: usize = 512;
+const HTML_CLONED_ATTRIBUTE_CHARGE: usize = 64;
+
+fn html_document_charge(html: &str) -> Option<usize> {
+    let mut markup = 0usize;
+    let mut attributes = 0usize;
+    let mut max_tag_attributes = 0usize;
+    let mut tag_attributes = 0usize;
+    let mut in_tag = false;
+    let mut quote = None;
+    let mut expect_value = false;
+    let mut token_started = false;
+    let mut after_space = false;
+    for byte in html.bytes() {
+        if !in_tag {
+            if byte == b'<' {
+                markup = markup.checked_add(1)?;
+                in_tag = true;
+                quote = None;
+                expect_value = false;
+                token_started = false;
+                after_space = false;
+                tag_attributes = 0;
+            }
+            continue;
+        }
+        if let Some(delimiter) = quote {
+            if byte == delimiter {
+                quote = None;
+            }
+            continue;
+        }
+        match byte {
+            b'\'' | b'"' if expect_value => {
+                quote = Some(byte);
+                expect_value = false;
+            }
+            b'>' => {
+                max_tag_attributes = max_tag_attributes.max(tag_attributes);
+                in_tag = false;
+            }
+            b'<' => {
+                max_tag_attributes = max_tag_attributes.max(tag_attributes);
+                markup = markup.checked_add(1)?;
+                expect_value = false;
+                token_started = false;
+                after_space = false;
+                tag_attributes = 0;
+            }
+            b'=' => {
+                attributes = attributes.checked_add(1)?;
+                tag_attributes = tag_attributes.checked_add(1)?;
+                after_space = false;
+                expect_value = true;
+                token_started = true;
+            }
+            byte if expect_value && byte.is_ascii_whitespace() => {}
+            byte if byte.is_ascii_whitespace() => {
+                after_space = token_started;
+            }
+            b'/' if after_space => after_space = false,
+            _ => {
+                if after_space {
+                    attributes = attributes.checked_add(1)?;
+                    tag_attributes = tag_attributes.checked_add(1)?;
+                    after_space = false;
+                }
+                expect_value = false;
+                token_started = true;
+            }
+        }
+    }
+    max_tag_attributes = max_tag_attributes.max(tag_attributes);
+    let source = html.len().checked_mul(HTML_SOURCE_BYTE_CHARGE)?;
+    // Count every possible tag opener even when browser error recovery differs.
+    markup = markup.max(html.bytes().filter(|byte| *byte == b'<').count());
+    let tree = markup.checked_mul(HTML_MARKUP_CHARGE)?;
+    let attribute_storage = attributes.checked_mul(HTML_ATTRIBUTE_CHARGE)?;
+    // HTML5 tree construction can clone formatting elements. Reserve repeated
+    // attribute/index storage for every markup token before parsing begins.
+    let cloned_attributes = markup
+        .checked_mul(max_tag_attributes)?
+        .checked_mul(HTML_CLONED_ATTRIBUTE_CHARGE)?;
+    HTML_DOCUMENT_BASE_CHARGE
+        .checked_add(source)?
+        .checked_add(tree)?
+        .checked_add(attribute_storage)?
+        .checked_add(cloned_attributes)
+}
+
+
 pub struct Native {
     pub logs: Logs,
     docs: HashMap<u64, (String, dom_query::Document, usize)>,
@@ -347,8 +441,7 @@ impl Native {
                 if html.len() > 8 * 1024 * 1024 || self.docs.len() >= MAX_HTML_DOCUMENTS {
                     return Err(PluginError::invalid("HTML 資源預算超限"));
                 }
-                let document_charge = HTML_DOCUMENT_BASE_CHARGE
-                    .checked_add(html.len())
+                let document_charge = html_document_charge(&html)
                     .ok_or_else(|| PluginError::invalid("HTML 資源預算超限"))?;
                 self.ensure_native_capacity(document_charge + HTML_HANDLE_CHARGE)?;
                 self.next += 1;

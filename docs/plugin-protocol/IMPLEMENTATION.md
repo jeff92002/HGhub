@@ -1,6 +1,6 @@
 # 实现进度与验证范围
 
-本页跟踪 `main` 分支的开发版本。应用清单版本为 **0.0.18**，运行时协议为 `1.0.0-dev`。HPP 1.0 仍处于草案阶段，各项能力的实现和验证范围列在下文。
+本页跟踪 `main` 分支的开发版本。应用清单版本为 **0.0.19**，运行时协议为 `1.0.0-dev`。HPP 1.0 仍处于草案阶段，各项能力的实现和验证范围列在下文。
 
 本阶段以 Windows 为主。Android 已验证单文件导入、单部真实 MP4 播放和网页登录。
 
@@ -394,3 +394,5 @@ exFAT 工作目录不支持硬链接；如 MSVC 报增量缓存调试信息损�
 `rquickjs-sys 0.12.2` 的普通 Promise reaction/await 未提供完整 Before/After 钩子。
 本地 vendor 补丁为每条 continuation 捕获注册上下文，避免并发调用或共享 Promise 时串用 requestId。
 详见 `src-tauri/vendor/rquickjs-sys/HGHUB-PATCH.md`；升级引擎时必须保留相应回归测试。
+
+0.0.19 加入插件身份核对、卸载写入保护、账号切换后的媒体失效与规范化的外部目标确认。运行时、Cookie 和传输的具体限额见[运行时](02-runtime.md)、[宿主 API](04-host-api.md)与[媒体传输](09-media-transport.md)。

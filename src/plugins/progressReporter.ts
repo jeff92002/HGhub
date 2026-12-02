@@ -14,10 +14,13 @@ export function createProgressReporter(mediaId: string, send: (report: ProgressR
     try { send({ mediaId, episodeId, positionSec, ...(durationSec === undefined ? {} : { durationSec }), event }); } catch { /* Reporting never interrupts playback. */ }
   };
   const pause = () => { if (running && !ended) { running = false; emit("pause"); } };
+  const reset = (id = "", position = 0) => {
+    episodeId = id; positionSec = position; durationSec = undefined;
+    running = false; started = false; ended = false; heartbeatAt = now();
+  };
   return {
     select(id: string, position = 0) {
-      pause(); episodeId = id; positionSec = position; durationSec = undefined;
-      running = false; started = false; ended = false; heartbeatAt = now();
+      pause(); reset(id, position);
     },
     update(position: number, duration?: number) {
       if (Number.isFinite(position) && position >= 0) positionSec = position;
@@ -31,6 +34,7 @@ export function createProgressReporter(mediaId: string, send: (report: ProgressR
       if (!started) { started = true; heartbeatAt = now(); emit("start"); }
     },
     pause,
+    reset,
     end() { if (episodeId && started && !ended) { running = false; ended = true; emit("end"); } },
   };
 }
