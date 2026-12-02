@@ -202,7 +202,14 @@ impl Native {
                 json!({"platform":if cfg!(target_os="windows"){"windows"}else if cfg!(target_os="macos"){"macos"}else if cfg!(target_os="android"){"android"}else if cfg!(target_os="ios"){"ios"}else{"linux"}})
             }
             "log" => {
-                self.logs.lock().unwrap().push(v["level"].as_str().unwrap(), v["text"].as_str().unwrap(), scope, None);
+                let level = v["level"]
+                    .as_str()
+                    .filter(|level| matches!(*level, "debug" | "info" | "warn" | "error"))
+                    .ok_or_else(|| PluginError::invalid("無效紀錄級別"))?;
+                let text = v["text"]
+                    .as_str()
+                    .ok_or_else(|| PluginError::invalid("缺少紀錄文字"))?;
+                self.logs.lock().unwrap().push(level, text, scope, None);
                 Value::Null
             }
             "codec.utf8Encode" => return Ok(Transfer::Bytes(string("text")?.into_bytes())),

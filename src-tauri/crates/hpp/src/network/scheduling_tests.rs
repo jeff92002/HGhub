@@ -431,6 +431,11 @@ async fn cooldown_is_shared_across_plugins_and_queues_and_cancellation_removes_q
         )
         .unwrap(),
     );
+    network
+        .cooldown
+        .lock()
+        .unwrap()
+        .insert("expired.invalid".into(), Instant::now());
     for queue in [Queue::Api, Queue::Media] {
         let error = other
             .request(
@@ -448,6 +453,11 @@ async fn cooldown_is_shared_across_plugins_and_queues_and_cancellation_removes_q
             .unwrap_err();
         assert_eq!(error.code, "RATE_LIMITED");
     }
+    assert!(!network
+        .cooldown
+        .lock()
+        .unwrap()
+        .contains_key("expired.invalid"));
     assert_eq!(fixture.seen.lock().unwrap().len(), 5);
     server.abort();
 }

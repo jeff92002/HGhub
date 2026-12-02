@@ -24,8 +24,8 @@ export default function(hg) {
       listSection(args) { return page("home.listSection", args, "分區"); },
     },
     catalog: {
-      async getCategories() { await remember("catalog.getCategories", {}); return [{ id: "short", label: "分頁短劇", filters: [{ id: "year", label: "年份", options: [{ id: "2026", label: "2026" }] }], sorts: [{ id: "slow", label: "慢速排序" }, { id: "fast", label: "快速排序" }] }]; },
-      async list(args) { if (args.sort === "slow") await new Promise(resolve => setTimeout(resolve, 600)); return page("catalog.list", args, "分類" + (args.sort || "預設") + (args.filters?.year?.[0] || "")); },
+      async getCategories() { await remember("catalog.getCategories", {}); return [{ id: "short", label: "分頁短劇", filters: [{ id: "constructor", label: "年份", options: [{ id: "2026", label: "2026" }] }], sorts: [{ id: "slow", label: "慢速排序" }, { id: "fast", label: "快速排序" }] }]; },
+      async list(args) { if (args.sort === "slow") await new Promise(resolve => setTimeout(resolve, 600)); return page("catalog.list", args, "分類" + (args.sort || "預設") + ((Array.isArray(args.filters?.constructor) ? args.filters.constructor[0] : "") || "")); },
     },
     search: {
       async search(args) {

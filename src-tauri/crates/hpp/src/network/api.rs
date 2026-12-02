@@ -25,6 +25,7 @@ pub(super) struct Outgoing {
     body: Option<Vec<u8>>,
     cookies: bool,
     generation: Option<String>,
+    account_epoch: u64,
 }
 
 pub(super) struct BufferedResponse {
@@ -47,12 +48,12 @@ impl Network {
         mut headers: HeaderMap,
         body: Option<Vec<u8>>,
         cookies: bool,
-        account_epoch: Option<u64>,
+        account_epoch: u64,
     ) -> Result<Outgoing> {
         let (generation, cookie) = self.request_cookies_at_epoch(
             &target,
             cookies && !headers.contains_key("cookie"),
-            account_epoch,
+            Some(account_epoch),
         )?;
         if !cookie.is_empty() {
             headers.insert(
@@ -70,17 +71,18 @@ impl Network {
             body,
             cookies,
             generation,
+            account_epoch,
         })
     }
 
     fn check_cooldown(&self, host: &str) -> Result<()> {
-        if let Some(until) = self.cooldown.lock().unwrap().get(host).copied() {
-            let remaining = until.saturating_duration_since(Instant::now());
-            if !remaining.is_zero() {
-                let mut e = PluginError::new("RATE_LIMITED", "該主機正在冷卻");
-                e.retry_after_sec = Some(remaining.as_secs().max(1));
-                return Err(e);
-            }
+        let now = Instant::now();
+        let mut cooldown = self.cooldown.lock().unwrap();
+        cooldown.retain(|_, until| *until > now);
+        if let Some(until) = cooldown.get(host) {
+            let mut e = PluginError::new("RATE_LIMITED", "該主機正在冷卻");
+            e.retry_after_sec = Some(until.duration_since(now).as_secs().max(1));
+            return Err(e);
         }
         Ok(())
     }
@@ -131,6 +133,9 @@ impl Network {
             None
         };
         self.check_cooldown(host)?;
+        if outgoing.account_epoch != self.account_epoch() {
+            return Err(PluginError::cancelled());
+        }
         let purpose = match queue {
             Queue::Api => "API",
             Queue::Endpoint => "線路探測",
@@ -160,6 +165,7 @@ impl Network {
             &outgoing.target,
             response.headers_mut(),
             outgoing.generation.as_deref(),
+            outgoing.account_epoch,
             outgoing.cookies,
         )? {
             response.extensions_mut().insert(RedactedSetCookie);
@@ -171,10 +177,22 @@ impl Network {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.parse::<u64>().ok())
             {
-                self.cooldown.lock().unwrap().insert(
-                    host.to_string(),
-                    Instant::now() + Duration::from_secs(sec.min(600)),
-                );
+                let mut cooldown = self.cooldown.lock().unwrap();
+                let now = Instant::now();
+                cooldown.retain(|_, until| *until > now);
+                if sec > 0 {
+                    const MAX_COOLDOWN_HOSTS: usize = 4096;
+                    if cooldown.len() >= MAX_COOLDOWN_HOSTS && !cooldown.contains_key(host) {
+                        if let Some(first) = cooldown
+                            .iter()
+                            .min_by_key(|(_, until)| **until)
+                            .map(|(host, _)| host.clone())
+                        {
+                            cooldown.remove(&first);
+                        }
+                    }
+                    cooldown.insert(host.to_owned(), now + Duration::from_secs(sec.min(600)));
+                }
             }
         }
         // API callers retain Response through chunk reads. Media streams use their
@@ -222,6 +240,7 @@ impl Network {
         follow: bool,
         redirect_headers: HeaderNames,
         max: usize,
+        account_epoch: u64,
         cancel: &CancellationToken,
     ) -> Result<Arc<BufferedResponse>> {
         let initial = target.origin();
@@ -236,7 +255,7 @@ impl Network {
                 headers.clone(),
                 body.clone(),
                 cookies,
-                None,
+                account_epoch,
             )?;
             let response = self.shared_hop(outgoing, follow, max, cancel).await?;
             if let Some(next) =
@@ -304,6 +323,7 @@ impl Network {
                 .collect::<std::collections::BTreeMap<_, _>>(),
             outgoing.cookies,
             outgoing.generation,
+            outgoing.account_epoch,
             follow,
             max,
         ])

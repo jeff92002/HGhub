@@ -25,6 +25,8 @@ use std::{
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
+mod result;
+
 const PRELUDE: &str = include_str!("prelude.js");
 const PUMP_JOB_LIMIT: usize = 16;
 const PUMP_QUANTUM: Duration = Duration::from_millis(2);
@@ -142,7 +144,7 @@ struct Engine {
     native: Rc<RefCell<Native>>,
     outgoing: Rc<RefCell<Vec<HostMessage>>>,
     host_operations: Rc<RefCell<HostOperationBudget>>,
-    finished: Rc<RefCell<Vec<(String, String)>>>,
+    finished: Rc<RefCell<Vec<(String, Result<Transfer>)>>>,
     slice: Rc<RefCell<Instant>>,
     initialization_deadline: Rc<RefCell<Option<Instant>>>,
     call_deadlines: Rc<RefCell<HashMap<String, Instant>>>,
@@ -277,8 +279,9 @@ impl Engine {
                 let q = finished.clone();
                 ctx.globals().set(
                     "__hppFinish",
-                    Function::new(ctx.clone(), move |id: String, s: String| {
-                        q.borrow_mut().push((id, s));
+                    Function::new(ctx.clone(), move |id: String, ok: bool, raw: JsValue| {
+                        let result = result::decode(ok, raw);
+                        q.borrow_mut().push((id, result));
                     })?,
                 )?;
                 let api: Object = ctx.eval(PRELUDE)?;
@@ -819,26 +822,12 @@ impl Worker {
                         continue;
                     }
                     let finished = std::mem::take(&mut *engine.finished.borrow_mut());
-                    for (id, raw) in finished {
+                    for (id, result) in finished {
                         if let Some(c) = calls.remove(&id) {
                             engine.set_call_deadline(&id, None);
                             c.cancel.cancel();
                             engine.native.borrow_mut().clear(&id);
                             token_map.lock().unwrap().remove(&id);
-                            let result = (|| {
-                                let v: Value = serde_json::from_str(&raw)
-                                    .map_err(|_| PluginError::internal("無效插件結果"))?;
-                                if v["ok"] == true {
-                                    let value: Transfer =
-                                        serde_json::from_value(v["value"].clone())
-                                            .map_err(|_| PluginError::internal("無效插件資料"))?;
-                                    value.validate(8 * 1024 * 1024)?;
-                                    Ok(value)
-                                } else {
-                                    Err(serde_json::from_value(v["error"].clone())
-                                        .unwrap_or_else(|_| PluginError::internal("插件執行失敗")))
-                                }
-                            })();
                             if result.is_ok() {
                                 failures = 0;
                             } else if let Err(e) = &result {

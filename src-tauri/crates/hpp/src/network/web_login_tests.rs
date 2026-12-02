@@ -63,13 +63,25 @@ fn only_native_requests_use_web_login_and_credentials_stay_in_scope() {
     let generation = net.request_cookies(&page, true).0.unwrap();
     let mut response = rotation();
     assert!(net
-        .receive_cookies(&page, &mut response, Some(&generation), true)
+        .receive_cookies(
+            &page,
+            &mut response,
+            Some(&generation),
+            net.account_epoch(),
+            true
+        )
         .unwrap());
     assert!(!response.contains_key("set-cookie"));
     assert_eq!(net.request_cookies(&page, true).1, "rotated=two");
     let mut omitted = rotation();
     assert!(net
-        .receive_cookies(&page, &mut omitted, Some(&generation), false)
+        .receive_cookies(
+            &page,
+            &mut omitted,
+            Some(&generation),
+            net.account_epoch(),
+            false
+        )
         .unwrap());
     assert!(!omitted.contains_key("set-cookie"));
     drop(net);
@@ -78,12 +90,24 @@ fn only_native_requests_use_web_login_and_credentials_stay_in_scope() {
     net.replace_web_login(SITE, PAGE, vec![marker("new-account")])
         .unwrap();
     assert!(net
-        .receive_cookies(&page, &mut rotation(), Some(&generation), true)
+        .receive_cookies(
+            &page,
+            &mut rotation(),
+            Some(&generation),
+            net.account_epoch(),
+            true
+        )
         .unwrap());
     assert_eq!(net.request_cookies(&page, true).1, "session=new-account");
     net.cookies("clear", json!({"url":SITE})).unwrap();
     assert!(net
-        .receive_cookies(&page, &mut rotation(), Some(&generation), true)
+        .receive_cookies(
+            &page,
+            &mut rotation(),
+            Some(&generation),
+            net.account_epoch(),
+            true
+        )
         .unwrap());
     assert_eq!(net.request_cookies(&page, true).1, "");
     assert_eq!(
@@ -123,4 +147,25 @@ fn rejects_cross_origin_expired_or_incomplete_snapshot_atomically() {
     assert_eq!(net.request_cookies(&page, true).1, "session=original");
     net.cookies("clear", json!({})).unwrap();
     assert!(net.request_cookies(&page, true).0.is_none());
+}
+
+#[test]
+fn ordinary_cookie_response_belongs_to_the_account_that_sent_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let net = network(dir.path());
+    let page = Url::parse(PAGE).unwrap();
+    let epoch = net.account_epoch();
+    net.cookies("clear", json!({})).unwrap();
+    let mut old = rotation();
+    assert_eq!(
+        net.receive_cookies(&page, &mut old, None, epoch, true)
+            .unwrap_err()
+            .code,
+        "CANCELLED"
+    );
+    assert!(!old.contains_key("set-cookie"));
+    assert_eq!(net.cookies("get", json!({"url":PAGE})).unwrap(), json!([]));
+    net.receive_cookies(&page, &mut rotation(), None, net.account_epoch(), true)
+        .unwrap();
+    assert!(net.request_cookies(&page, true).1.contains("rotated=two"));
 }

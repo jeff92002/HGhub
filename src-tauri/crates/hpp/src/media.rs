@@ -508,6 +508,18 @@ mod tests {
     }
 
     #[test]
+    fn image_playlist_is_brokered_and_steering_is_omitted() {
+        let text = "#EXTM3U\n#EXT-X-CONTENT-STEERING:SERVER-URI=\"steering.json\"\n#EXT-X-IMAGE-STREAM-INF:BANDWIDTH=1000,URI=\"tiles,index.m3u8\"\n";
+        let output = rewrite_hls(text, &CancellationToken::new(), |reference, kind| {
+            assert_eq!((reference, kind), ("tiles,index.m3u8", "playlist"));
+            Ok("local/image-playlist".into())
+        })
+        .unwrap();
+        assert!(!output.contains("steering.json"));
+        assert!(output.contains("URI=\"local/image-playlist\""));
+    }
+
+    #[test]
     fn hls_rewrite_rejects_excess_references_before_registration() {
         let mut text = "#EXTM3U\n".to_string();
         for index in 0..=MAX_HLS_URI_REFERENCES {
@@ -1441,77 +1453,132 @@ fn bounded_response(
         })
         .map_err(|_| PluginError::internal("媒體響應構建失敗"))
 }
+// Only forward directives whose resource semantics the loopback transport handles.
+enum HlsLine<'a> {
+    Plain,
+    Skip,
+    Reference(&'a str, &'static str),
+}
+
+fn hls_line<'a>(line: &'a str, next_playlist: &mut bool) -> Result<HlsLine<'a>> {
+    if line.bytes().any(|b| b.is_ascii_control() && b != b'\t') {
+        return Err(PluginError::invalid("HLS 清單行含無效控制字元"));
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return Ok(HlsLine::Plain);
+    }
+    if !trimmed.starts_with('#') {
+        let playlist = std::mem::take(next_playlist);
+        return Ok(HlsLine::Reference(
+            trimmed,
+            if playlist { "playlist" } else { "segment" },
+        ));
+    }
+    let (tag, mut attrs) = trimmed.split_once(':').unwrap_or((trimmed, ""));
+    let kind = match tag {
+        "#EXT-X-MEDIA"
+        | "#EXT-X-I-FRAME-STREAM-INF"
+        | "#EXT-X-IMAGE-STREAM-INF"
+        | "#EXT-X-RENDITION-REPORT" => "playlist",
+        "#EXT-X-KEY" | "#EXT-X-SESSION-KEY" => "key",
+        "#EXT-X-SESSION-DATA" | "#EXT-X-MAP" | "#EXT-X-PART" | "#EXT-X-PRELOAD-HINT" => "segment",
+        "#EXT-X-STREAM-INF" => {
+            *next_playlist = true;
+            return Ok(HlsLine::Plain);
+        }
+        "#EXTM3U"
+        | "#EXTINF"
+        | "#EXT-X-VERSION"
+        | "#EXT-X-TARGETDURATION"
+        | "#EXT-X-MEDIA-SEQUENCE"
+        | "#EXT-X-DISCONTINUITY-SEQUENCE"
+        | "#EXT-X-ENDLIST"
+        | "#EXT-X-PLAYLIST-TYPE"
+        | "#EXT-X-I-FRAMES-ONLY"
+        | "#EXT-X-IMAGES-ONLY"
+        | "#EXT-X-TILES"
+        | "#EXT-X-INDEPENDENT-SEGMENTS"
+        | "#EXT-X-START"
+        | "#EXT-X-DISCONTINUITY"
+        | "#EXT-X-BYTERANGE"
+        | "#EXT-X-PROGRAM-DATE-TIME"
+        | "#EXT-X-GAP"
+        | "#EXT-X-BITRATE"
+        | "#EXT-X-PART-INF"
+        | "#EXT-X-SERVER-CONTROL"
+        | "#EXT-X-SKIP" => return Ok(HlsLine::Plain),
+        // Content steering can supply further network destinations in its JSON reply.
+        // Optional metadata and extensions are safe to omit only as complete lines.
+        _ => return Ok(HlsLine::Skip),
+    };
+    let invalid = || PluginError::invalid("HLS 清單屬性無效");
+    let mut uri = None;
+    while !attrs.is_empty() {
+        let (key, rest) = attrs.split_once('=').ok_or_else(invalid)?;
+        let key = key.trim();
+        if key.is_empty() || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err(invalid());
+        }
+        let rest = rest.trim_start();
+        if let Some(quoted) = rest.strip_prefix('"') {
+            let (value, tail) = quoted.split_once('"').ok_or_else(invalid)?;
+            if key.eq_ignore_ascii_case("URI") {
+                if value.is_empty() || uri.replace(value).is_some() {
+                    return Err(invalid());
+                }
+            }
+            let tail = tail.trim_start();
+            attrs = if tail.is_empty() {
+                ""
+            } else {
+                tail.strip_prefix(',').ok_or_else(invalid)?
+            };
+        } else {
+            if key.eq_ignore_ascii_case("URI") {
+                return Err(invalid());
+            }
+            attrs = rest.split_once(',').map_or("", |(_, tail)| tail);
+        }
+    }
+    Ok(uri.map_or(HlsLine::Plain, |uri| HlsLine::Reference(uri, kind)))
+}
+
 fn rewrite_hls(
     text: &str,
     cancel: &CancellationToken,
     mut rewrite: impl FnMut(&str, &str) -> Result<String>,
 ) -> Result<String> {
-    let uri = regex::Regex::new(r#"URI="([^"]*)""#).unwrap();
-    let mut references = 0usize;
+    let text = text.trim_start_matches('\u{feff}');
+    let mut next_playlist = false;
+    let mut references = 0;
     for line in text.lines() {
         if cancel.is_cancelled() {
             return Err(PluginError::cancelled());
         }
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
-            for _ in uri.captures_iter(line) {
-                if cancel.is_cancelled() {
-                    return Err(PluginError::cancelled());
-                }
-                references = references.saturating_add(1);
-                if references > MAX_HLS_URI_REFERENCES {
-                    return Err(PluginError::invalid("HLS 清單 URI 引用數量超限"));
-                }
-            }
-        } else if !trimmed.is_empty() {
-            references = references.saturating_add(1);
+        if matches!(hls_line(line, &mut next_playlist)?, HlsLine::Reference(..)) {
+            references += 1;
             if references > MAX_HLS_URI_REFERENCES {
                 return Err(PluginError::invalid("HLS 清單 URI 引用數量超限"));
             }
         }
     }
-    let mut output = String::new();
-    let mut next_playlist = false;
+    let mut output = String::with_capacity(text.len());
+    next_playlist = false;
     for line in text.lines() {
         if cancel.is_cancelled() {
             return Err(PluginError::cancelled());
         }
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
-            let kind = if trimmed.starts_with("#EXT-X-KEY:")
-                || trimmed.starts_with("#EXT-X-SESSION-KEY:")
-            {
-                "key"
-            } else if trimmed.starts_with("#EXT-X-MEDIA:")
-                || trimmed.starts_with("#EXT-X-I-FRAME-STREAM-INF:")
-                || trimmed.starts_with("#EXT-X-RENDITION-REPORT:")
-            {
-                "playlist"
-            } else {
-                "segment"
-            };
-            let mut last = 0;
-            for c in uri.captures_iter(line) {
-                if cancel.is_cancelled() {
-                    return Err(PluginError::cancelled());
-                }
-                let m = c.get(1).unwrap();
-                output.push_str(&line[last..m.start()]);
-                output.push_str(&rewrite(m.as_str(), kind)?);
-                last = m.end();
+        match hls_line(line, &mut next_playlist)? {
+            HlsLine::Plain => output.push_str(line),
+            HlsLine::Skip => continue,
+            HlsLine::Reference(value, kind) => {
+                // value is a subslice of this line, including for quoted attributes.
+                let start = value.as_ptr() as usize - line.as_ptr() as usize;
+                output.push_str(&line[..start]);
+                output.push_str(&rewrite(value, kind)?);
+                output.push_str(&line[start + value.len()..]);
             }
-            output.push_str(&line[last..]);
-            if trimmed.starts_with("#EXT-X-STREAM-INF:") {
-                next_playlist = true;
-            }
-        } else if !trimmed.is_empty() {
-            output.push_str(&rewrite(
-                trimmed,
-                if next_playlist { "playlist" } else { "segment" },
-            )?);
-            next_playlist = false;
-        } else {
-            output.push_str(line);
         }
         output.push('\n');
     }

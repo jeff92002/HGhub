@@ -369,10 +369,13 @@ impl PluginManager {
                 let bytes = std::fs::read(self.updater.queue_path(&item.id)?)?;
                 let mut queued: Queued = serde_json::from_slice(&bytes)
                     .map_err(|_| PluginError::invalid("暫存更新損壞，請重新檢查"))?;
-                super::distribution::validate_candidate_transport(&queued.candidate)?;
                 let plugin = self.get(&item.id).await?;
                 let (version, revision, generation) = {
                     let p = plugin.lock().await;
+                    super::distribution::validate_candidate_transport(
+                        &queued.candidate,
+                        super::distribution::remote_install(&p.entry),
+                    )?;
                     (
                         p.entry.meta.version.clone(),
                         p.revision.clone(),
@@ -401,7 +404,7 @@ impl PluginManager {
                 self.install_code(
                     code,
                     Some((&item.id, &item.version)),
-                    Some(origin.manifest.as_ref().unwrap_or(&origin.location).clone()),
+                    Some(candidate.info.source),
                     Some(origin),
                     false,
                     None,

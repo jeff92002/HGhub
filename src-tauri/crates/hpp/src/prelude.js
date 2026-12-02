@@ -1,6 +1,7 @@
 // Host-owned HPP prelude. No site logic; evaluated in every isolated runtime.
 (() => {
   "use strict";
+  const { stringify, parse: parseJSON } = JSON;
   const syncNative = globalThis.__hppSync;
   const sendNative = globalThis.__hppSend;
   const abortNative = globalThis.__hppAbort;
@@ -17,7 +18,7 @@
     }
   }
   function deepFreeze(value) { if(value && typeof value==='object') { for(const child of Object.values(value))deepFreeze(child);Object.freeze(value); } return value; }
-  function logText(args) { return args.map(value=>value instanceof Uint8Array ? 'Uint8Array('+value.length+')' : typeof value==='string' ? value : (()=>{try{return JSON.stringify(value);}catch{return String(value);}})()).join(' '); }
+  function logText(args) { return args.map(value=>value instanceof Uint8Array ? 'Uint8Array('+value.length+')' : typeof value==='string' ? value : (()=>{try{return stringify(value);}catch{return String(value);}})()).join(' '); }
   function pack(value) {
     const seen = new Set();
     function walk(v, depth) {
@@ -51,10 +52,10 @@
       default: throw new PluginError("INTERNAL", "無效橋接資料");
     }
   }
-  function unwrap(s) { const v = JSON.parse(s); if (!v.ok) throw new PluginError(v.error.code,v.error.message,v.error); return unpack(v.value); }
+  function unwrap(s) { const v = parseJSON(s); if (!v.ok) throw new PluginError(v.error.code,v.error.message,v.error); return unpack(v.value); }
   function sync(op, params) {
     if (current && !scopes.has(current)) throw new PluginError("CANCELLED", "調用已經結束");
-    return unwrap(syncNative(op, JSON.stringify(pack(params)), current || ""));
+    return unwrap(syncNative(op, stringify(pack(params)), current || ""));
   }
   function scope() {
     if (factoryMode) throw new PluginError("UNSUPPORTED", "工廠執行期間不可使用異步宿主模塊");
@@ -72,7 +73,7 @@
     }
     let cleanup = () => {};
     const promise = new Promise((resolve,reject) => {
-      const raw = JSON.stringify(pack(params));
+      const raw = stringify(pack(params));
       if (signal?.aborted) { reject(new PluginError("CANCELLED", "請求已取消")); return; }
       const abort = () => {
         if (!pending.has(id)) return;
@@ -160,8 +161,8 @@
       return current || "";
     },
     async install(factory, config){
-      const {meta,settings,endpoint,media,webLogin}=JSON.parse(config), log={};
-      for(const level of ["debug","info","warn","error"])log[level]=(...args)=>sync("log",{level,text:args.map(v=>v instanceof Uint8Array?`Uint8Array(${v.length})`:typeof v==="string"?v:(()=>{try{return JSON.stringify(v);}catch{return String(v);}})()).join(" ")});
+      const {meta,settings,endpoint,media,webLogin}=parseJSON(config), log={};
+      for(const level of ["debug","info","warn","error"])log[level]=(...args)=>sync("log",{level,text:args.map(v=>v instanceof Uint8Array?`Uint8Array(${v.length})`:typeof v==="string"?v:(()=>{try{return stringify(v);}catch{return String(v);}})()).join(" ")});
       const codec={
         base64Encode:(data,options={})=>sync("codec.base64Encode",{data,...options}),base64Decode:text=>sync("codec.base64Decode",{text}),
         hexEncode:data=>sync("codec.hexEncode",{data}),hexDecode:text=>sync("codec.hexDecode",{text}),
@@ -189,20 +190,28 @@
       if(meta.kind!=="resolver"&&!required.length&&!available.includes("live.resolve"))throw new PluginError("INTERNAL","資料源至少實現 media 或 live");
       if(meta.kind!=="resolver"&&!available.includes("media.getDetail")&&["home.getSections","catalog.list","search.search","feed.list","library.listMedia"].some(m=>available.includes(m)))throw new PluginError("INTERNAL","返回點播條目的能力要求同時實現 media");
       if(required.some(x=>!available.includes(x)))throw new PluginError("INTERNAL","插件缺少必需方法");
-      return JSON.stringify(available);
+      return stringify(available);
     },
     start(id,method,params,deadline){
       const before=current;current=id;const controller=new AbortController();const state={signal:controller.signal,controller,deadline};scopes.set(id,state);
       const ctx=Object.freeze({requestId:id,get deadline(){return state.deadline;},signal:controller.signal});
+      let settled = false;
+      function finish(ok, value) {
+        if (settled) return;
+        settled = true;
+        try { if (scopes.has(id)) finishNative(id, ok, value); }
+        finally { clean(id); }
+      }
       Promise.resolve().then(()=>{
         const parts=method.split("."),target=parts.length===1?plugin:plugin[parts[0]],fn=target?.[parts.at(-1)];
         if(typeof fn!=="function")throw new PluginError("UNSUPPORTED","未實現該能力");
-        return fn.call(target,unpack(JSON.parse(params)),ctx);
-      }).then(value=>{
-        try { finishNative(id,JSON.stringify({ok:true,value:pack(value)})); }
-        catch(e) { finishNative(id,JSON.stringify({ok:false,error:{code:'INTERNAL',message:'插件返回了不可傳遞的資料'}})); }
-        finally { clean(id); }
-      },e=>{try{finishNative(id,JSON.stringify({ok:false,error:errorValue(e)}));}catch{finishNative(id,JSON.stringify({ok:false,error:{code:'INTERNAL',message:'插件執行失敗'}}));}finally{clean(id);}});
+        return fn.call(target,unpack(parseJSON(params)),ctx);
+      }).then(value => finish(true, value), e => {
+        let error;
+        try { error = errorValue(e); }
+        catch { error = { code: "INTERNAL", message: "插件執行失敗" }; }
+        finish(false, error);
+      });
       current=before;
     },
     setDeadline(id, value) {

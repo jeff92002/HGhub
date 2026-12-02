@@ -229,6 +229,10 @@ impl Network {
         self.account_epoch.load(Ordering::Acquire)
     }
     pub(crate) fn advance_account_epoch(&self) {
+        let _jar = self.jar.lock().unwrap();
+        self.advance_epoch_locked();
+    }
+    fn advance_epoch_locked(&self) {
         self.account_epoch.fetch_add(1, Ordering::AcqRel);
     }
     pub(crate) fn cookie_generation(&self) -> u64 {
@@ -361,7 +365,7 @@ impl Network {
             },
         );
         self.save_jar(&next)?;
-        self.advance_account_epoch();
+        self.advance_epoch_locked();
         *guard = next;
         self.advance_cookie_generation();
         Ok(())
@@ -408,9 +412,9 @@ impl Network {
                 if next != *jar {
                     self.save_jar(&next)?;
                     *jar = next;
-                    self.advance_account_epoch();
                     self.advance_cookie_generation();
                 }
+                self.advance_epoch_locked();
                 Ok(Value::Null)
             }
             _ => Err(PluginError::invalid("未知 Cookie 操作")),
@@ -453,6 +457,7 @@ impl Network {
         u: &Url,
         headers: &mut HeaderMap,
         sent_generation: Option<&str>,
+        sent_epoch: u64,
         store: bool,
     ) -> Result<bool> {
         if !headers.contains_key("set-cookie") {
@@ -460,6 +465,10 @@ impl Network {
         }
         let mut guard = self.jar.lock().unwrap();
         let origin = u.origin().ascii_serialization();
+        if sent_epoch != self.account_epoch() {
+            headers.remove("set-cookie");
+            return Err(PluginError::cancelled());
+        }
         let current = guard.web_logins.get(&origin).map(|s| s.generation.as_str());
         let hidden = sent_generation.is_some() || current.is_some();
         // A late response after logout or account replacement cannot revive that session.
@@ -638,6 +647,7 @@ impl Network {
     ) -> Result<Response> {
         let mut target = self.target(raw)?;
         let initial = target.origin();
+        let account_epoch = account_epoch.unwrap_or_else(|| self.account_epoch());
         let mut explicit = headers;
         for hop in 0..=5 {
             if target.origin() != initial {
@@ -708,9 +718,12 @@ impl Network {
                 }
             }
         }
+        let account_epoch = self.account_epoch();
         let mut attempt = 0;
         loop {
-            let result = self.fetch_once(p.clone(), cancel.clone()).await;
+            let result = self
+                .fetch_once(p.clone(), cancel.clone(), account_epoch)
+                .await;
             let failed = match &result {
                 Err(e) if e.retryable == Some(false) => false,
                 Err(e) => {
@@ -798,6 +811,7 @@ impl Network {
         self: &Arc<Self>,
         p: Transfer,
         cancel: CancellationToken,
+        account_epoch: u64,
     ) -> Result<(Transfer, bool)> {
         let v = p.json();
         let timeout =
@@ -878,6 +892,7 @@ impl Network {
                     follow,
                     redirect_headers(&v["redirectHeaders"])?,
                     max,
+                    account_epoch,
                     &cancel,
                 )
                 .await?;

@@ -55,18 +55,25 @@ impl LogBuffer {
             self.dropped += 1;
             return;
         }
-        let mut entry = json!({"at":at,"level":level,"text":"","requestId":request_id});
+        let mut entry = json!({"at":at,"level":fit_text(level, 32),"text":"","requestId":fit_text(request_id, 256)});
         let room = 2048 - serde_json::to_vec(&entry).unwrap().len();
         entry["text"] = json!(fit_text(text, room));
         if let Some(details) = details {
-            entry["details"] = details.clone();
-            if serde_json::to_vec(&entry).unwrap().len() > 2048 {
-                entry["details"] = json!("");
-                let size = serde_json::to_vec(&entry).unwrap().len();
-                if size <= 2048 {
-                    entry["details"] = json!(fit_text(&details.to_string(), 2048 - size));
+            entry["details"] = json!("");
+            let size = serde_json::to_vec(&entry).unwrap().len();
+            if size > 2048 {
+                entry.as_object_mut().unwrap().remove("details");
+            } else {
+                let mut storage = [0u8; 2048];
+                let mut prefix = std::io::Cursor::new(&mut storage[..2048 - size + 2]);
+                if serde_json::to_writer(&mut prefix, details).is_ok() {
+                    entry["details"] = details.clone();
                 } else {
-                    entry.as_object_mut().unwrap().remove("details");
+                    let len = prefix.position() as usize;
+                    entry["details"] = json!(fit_text(
+                        &String::from_utf8_lossy(&storage[..len]),
+                        2048 - size
+                    ));
                 }
             }
         }
@@ -134,5 +141,35 @@ mod tests {
         assert!(snapshot.iter().any(|entry| entry["details"]
             .as_str()
             .is_some_and(|v| v.contains("reason"))));
+    }
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::super::{Native, Transfer};
+    use serde_json::json;
+
+    #[test]
+    fn log_parameters_are_checked() {
+        let mut native = Native::new(Default::default());
+        for p in [
+            json!({"level":"warn"}),
+            json!({"level":"unknown","text":"ok"}),
+        ] {
+            assert_eq!(
+                native
+                    .sync("log", Transfer::from_json(p), "")
+                    .unwrap_err()
+                    .code,
+                "INVALID_ARGUMENT"
+            );
+        }
+        assert!(native
+            .sync(
+                "log",
+                Transfer::from_json(json!({"level":"info","text":"ok"})),
+                ""
+            )
+            .is_ok());
     }
 }

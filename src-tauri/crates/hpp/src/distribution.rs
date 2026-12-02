@@ -213,8 +213,37 @@ pub(super) fn validate_distribution_location(location: &str) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn validate_candidate_transport(candidate: &Candidate) -> Result<()> {
-    validate_distribution_location(&candidate.info.source)?;
+fn validate_update_location(location: &str, remote_source: bool) -> Result<()> {
+    if remote(location) {
+        return validate_distribution_location(location);
+    }
+    if !remote_source && location.starts_with("content://") {
+        return Ok(());
+    }
+    let path = Path::new(location);
+    #[cfg(not(windows))]
+    let local_disk =
+        path.is_absolute() && !(location.starts_with("//") || location.starts_with("/\\"));
+    #[cfg(windows)]
+    let local_disk = path.is_absolute()
+        && matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)));
+    if remote_source || !local_disk {
+        return Err(PluginError::invalid("插件更新須使用 HTTPS 或本地開發檔案"));
+    }
+    Ok(())
+}
+fn remote_origin(origin: &PluginOrigin) -> bool {
+    remote(&origin.location) || origin.manifest.as_deref().is_some_and(remote)
+}
+pub(super) fn remote_install(entry: &IndexEntry) -> bool {
+    entry.source.as_deref().is_some_and(remote) || entry.origin.as_ref().is_some_and(remote_origin)
+}
+pub(super) fn validate_candidate_transport(
+    candidate: &Candidate,
+    remote_install: bool,
+) -> Result<()> {
+    let remote_source = remote_install || remote_origin(&candidate.origin);
+    validate_update_location(&candidate.info.source, remote_source)?;
     validate_distribution_location(&candidate.origin.location)?;
     if let Some(manifest) = &candidate.origin.manifest {
         validate_distribution_location(manifest)?;
@@ -607,14 +636,16 @@ impl PluginManager {
                 self.install_code(
                     code,
                     Some((&candidate.info.id, &candidate.info.version)),
-                    Some(
+                    Some(if pending.updates_only {
+                        candidate.info.source.clone()
+                    } else {
                         candidate
                             .origin
                             .manifest
                             .as_ref()
                             .unwrap_or(&candidate.origin.location)
-                            .clone(),
-                    ),
+                            .clone()
+                    }),
                     Some(candidate.origin.clone()),
                     !pending.updates_only && allow_downgrade,
                     if pending.updates_only {
@@ -684,6 +715,9 @@ impl PluginManager {
         let Some(origin) = origin else {
             return Err(PluginError::new("UNSUPPORTED", "沒有更新地址"));
         };
+        if let Some(location) = &entry.meta.update_url {
+            validate_update_location(location, remote_install(&entry))?;
+        }
         let mut next_origin = origin.clone();
         let (code, expected_version) = if origin.kind == "manifest" {
             let location = origin
@@ -882,6 +916,12 @@ mod tests {
         assert!(validate_distribution_location("content://provider/plugin.js").is_ok());
         assert!(validate_distribution_location("http://plugins.example/plugin.js").is_err());
         assert!(validate_distribution_location("HTTP://plugins.example/plugin.js").is_err());
+        assert!(validate_update_location("https://plugins.example/update.js", true).is_ok());
+        assert!(validate_update_location("content://provider/update.js", false).is_ok());
+        assert!(validate_update_location("content://provider/update.js", true).is_err());
+        assert!(validate_update_location("//files.example/catalog/update.js", true).is_err());
+        assert!(validate_update_location("//files.example/catalog/update.js", false).is_err());
+        assert!(validate_update_location("updates/plugin.js", true).is_err());
         assert_eq!(
             resolve_entry(
                 "https://plugins.example/manifest.json",
@@ -927,11 +967,11 @@ mod tests {
             code: Some("export const meta = {};".into()),
             revision: None,
         };
-        assert!(validate_candidate_transport(&candidate).is_err());
+        assert!(validate_candidate_transport(&candidate, false).is_err());
         let mut plaintext_update = candidate;
         plaintext_update.origin.manifest = None;
         plaintext_update.info.source = "http://plugins.example/update.js".into();
-        assert!(validate_candidate_transport(&plaintext_update).is_err());
+        assert!(validate_candidate_transport(&plaintext_update, false).is_err());
     }
 
     #[tokio::test]

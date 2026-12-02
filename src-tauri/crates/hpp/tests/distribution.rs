@@ -490,6 +490,21 @@ async fn update_url_precedes_origin_and_plaintext_distribution_is_rejected() {
         )
         .await
         .unwrap();
+    let blocked = manager
+        .check_updates(vec!["fixture.source".into()], "remote-update")
+        .await
+        .unwrap();
+    assert_eq!(blocked.statuses[0].status, "failed");
+    assert!(blocked.statuses[0]
+        .error
+        .as_ref()
+        .unwrap()
+        .message
+        .contains("HTTPS"));
+    manager
+        .import_code(code_with_update_url("1.0.0", &direct), None, false)
+        .await
+        .unwrap();
     std::fs::write(
         &direct,
         code("1.1.0").replace("fixture.source", "other.identity"),

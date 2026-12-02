@@ -41,7 +41,17 @@ function HomeSection({plugin:p,section:s,open,openSection}:{plugin:InstalledPlug
 }
 export function FilterControls({filters,values,change}:{filters:Filter[];values:Record<string,string[]>;change:(v:Record<string,string[]>)=>void}) {
   const group = useId();
-  return <div className="hpp-filters browse-filters">{filters.map(f=><fieldset key={f.id}><legend>{f.label}</legend>{f.options.map(o=>{const checked=(values[f.id]||[]).includes(o.id);return <label key={o.id} className={checked?"is-checked":undefined}><input type={f.multiple?"checkbox":"radio"} name={`${group}-${f.id}`} checked={checked} onChange={e=>change({...values,[f.id]:f.multiple?e.target.checked?[...(values[f.id]||[]),o.id]:(values[f.id]||[]).filter(id=>id!==o.id):[o.id]})}/>{o.label}</label>;})}<button type="button" aria-pressed={!values[f.id]?.length} onClick={()=>change({...values,[f.id]:[]})}>不限</button></fieldset>)}</div>;
+  return <div className="hpp-filters browse-filters">{filters.map(f => {
+    const selected = Object.prototype.hasOwnProperty.call(values, f.id) && Array.isArray(values[f.id]) ? values[f.id] : [];
+    const select = (ids: string[]) => change({ ...values, [f.id]: ids });
+    return <fieldset key={f.id}><legend>{f.label}</legend>{f.options.map(o => {
+      const checked = selected.includes(o.id);
+      return <label key={o.id} className={checked ? "is-checked" : undefined}>
+        <input type={f.multiple ? "checkbox" : "radio"} name={`${group}-${f.id}`} checked={checked}
+          onChange={e => select(!f.multiple ? [o.id] : e.target.checked ? [...selected, o.id] : selected.filter(id => id !== o.id))}/>
+        {o.label}</label>;
+    })}<button type="button" aria-pressed={!selected.length} onClick={() => select([])}>不限</button></fieldset>;
+  })}</div>;
 }
 export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
   const {sources,prefs}=useHost(),request=usePluginRequests(),metadata=usePluginRequests(),suggestRequest=usePluginRequests(),[query,setQuery]=useState(""),[submitted,setSubmitted]=useState(""),[pages,setPages]=useState<Record<string,Page<MediaItem>>>({}),[errors,setErrors]=useState<Record<string,string>>({}),[busy,setBusy]=useState<Record<string,boolean>>({}),[tab,setTab]=useState("all"),[choice,setChoice]=useState<SearchHit[]|null>(null),[suggest,setSuggest]=useState<string[]>([]),[trending,setTrending]=useState<Record<string,string[]>>({}),[filters,setFilters]=useState<Filter[]>([]),[values,setValues]=useState<Record<string,string[]>>({}),epoch=useRef(0);
