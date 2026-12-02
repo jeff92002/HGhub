@@ -80,7 +80,16 @@ function ArticleHtml({ plugin, html }: { plugin: InstalledPlugin; html: string }
     if (typeof node === "string") return node;
     if (node.tag === "img") return urls[node.image!] ? <img key={key} src={urls[node.image!]} alt={node.alt} loading="lazy"/> : null;
     if (node.tag === "br" || node.tag === "hr") return createElement(node.tag, { key });
-    if (node.tag === "a") return node.href ? <a key={key} href={node.href} onClick={e => { e.preventDefault(); void openPluginLink(node.href!, plugin.meta.id).catch(e => setError(pluginError(e))); }}>{render(node.children, key)}</a> : <span key={key}>{render(node.children, key)}</span>;
+    if (node.tag === "a") {
+      const children = render(node.children, key);
+      const url = node.href;
+      if (!url) return <span key={key}>{children}</span>;
+      // Keep the external URL out of native WebView link actions (drag, long press, open tab).
+      const open = () => void openPluginLink(url, plugin.meta.id).catch(e => setError(pluginError(e)));
+      return <span key={key} role="link" tabIndex={0} title={url} onClick={open}
+        onAuxClick={e => { if (e.button === 1) { e.preventDefault(); open(); } }}
+        onKeyDown={e => { if (e.key === "Enter" && !e.repeat) { e.preventDefault(); open(); } }}>{children}</span>;
+    }
     return createElement(node.tag, { key }, render(node.children, key));
   });
   return <><Notice error={error}/><div className="hpp-article-html">{render(tree.nodes)}</div></>;

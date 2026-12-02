@@ -66,6 +66,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
   const selection = useRef(initialPlaybackSelection(plugin.meta.id));
   const attempted = useRef(new Set<string>());
   const sequence = useRef(0), position = useRef(0), refreshed = useRef(false), current = useRef<{ ep: Episode; playlistId?: string } | null>(null);
+  const pendingChoice = useRef<{ ep: Episode; playlistId?: string; position?: number } | null>(null);
   const detailRef = useRef<MediaItem | null>(detail || entryItem || null), latestHost = useRef(host); detailRef.current = detail || entryItem || null; latestHost.current = host;
   const session = useRef<PreparedMedia | null>(null), lastSave = useRef(0);
   const failedWhileHidden = useRef(false);
@@ -109,6 +110,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       progress.reset();
       if (old) releaseMedia(old.sessionId);
       session.current = null;
+      pendingChoice.current = null;
       setMedia(null);
       setChoices(null);
       setError("帳戶狀態已更改，請重新播放。");
@@ -167,7 +169,10 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     if (!viewActive.current || !canPlay) return;
     const n = ++sequence.current;
     const started = performance.now();
-    setBusy(true); setError(""); setChoices(null); transitioning.current = reason !== 'refresh';
+    const startingEpisode = reason === "play" || (reason === "switch" && pendingChoice.current !== null);
+    if (reason === "play") pendingChoice.current = null;
+    if (reason !== "switch") setChoices(null);
+    setBusy(true); setError(""); transitioning.current = reason !== 'refresh';
     if (reason !== 'refresh') { playing.current = false; progress.pause(); }
     if (reason !== "refresh") { void save().catch(() => {}); request.cancelAll(); }
     if (n !== sequence.current) return;
@@ -175,7 +180,6 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     const previousSession = session.current;
     try {
       if (reason === "play") {
-        setChoices(null);
         chosen = { ...chosen, streamIndex: 0, resolverStreamIndex: 0 };
       }
       if (reason === "switch") refreshed.current = false;
@@ -193,17 +197,18 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       };
       const [preparedResult, savedResult] = await Promise.allSettled([
         prepared(),
-        reason === 'play' ? request<LocalProgress | null>('library.progress.get', { pluginId: plugin.meta.id, mediaId, playlistId: listId, episodeId: ep.id }) : Promise.resolve(null),
+        startingEpisode ? request<LocalProgress | null>('library.progress.get', { pluginId: plugin.meta.id, mediaId, playlistId: listId, episodeId: ep.id }) : Promise.resolve(null),
       ]);
       if (preparedResult.status === 'rejected') throw preparedResult.reason;
       const r = preparedResult.value;
       if (savedResult.status === 'rejected') { releaseMedia(r.sessionId); throw savedResult.reason; }
       if (n !== sequence.current) { if (r.sessionId !== previousSession?.sessionId) releaseMedia(r.sessionId); return; }
-      if (reason === 'play') {
+      if (startingEpisode) {
         position.current = savedResult.value?.positionSec ?? proposedPosition ?? 0; refreshed.current = false;
         progress.select(ep.id, position.current);
         current.current = { ep, playlistId: listId };
       }
+      pendingChoice.current = null;
       selection.current = rememberPlaybackSelection(r, chosen);
       r.requestedAt = started;
       session.current = r; setMedia(r); setChoices(r.choices);
@@ -213,9 +218,20 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       void save().catch(e => setError(pluginError(e)));
       return r.choices.resolverRoute;
     } catch (e) {
-      if (n !== sequence.current) return; setEpisode(current.current?.ep || ep); setError(pluginError(e));
+      if (n !== sequence.current) return;
       const available = (e as { playbackChoices?: PreparedMedia["choices"] })?.playbackChoices;
-      if (available) setChoices(available);
+      setError(pluginError(e));
+      setEpisode(available && startingEpisode ? ep : current.current?.ep || ep);
+      if (available) {
+        setChoices(available);
+        if (startingEpisode) {
+          pendingChoice.current = { ep, playlistId: listId, position: proposedPosition };
+          if (current.current?.ep.id !== ep.id || current.current.playlistId !== listId) {
+            if (session.current) releaseMedia(session.current.sessionId);
+            session.current = null; current.current = null; setMedia(null);
+          }
+        }
+      }
       if (available?.external) {
         if (session.current) releaseMedia(session.current.sessionId);
         session.current = null; setMedia(null); setEpisode(ep);
@@ -277,7 +293,9 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     return()=>{live=false;};
   }, [!!detail, start, active, canPlay, playbackRequested]);
   const selectPlayback = (update: Partial<PlaybackSelection>) => {
-    const c = current.current; if (c) void play(c.ep, "switch", c.playlistId, { ...selection.current, ...update });
+    const target = pendingChoice.current || current.current;
+    if (target) return play(target.ep, "switch", target.playlistId, { ...selection.current, ...update }, pendingChoice.current?.position);
+    return Promise.resolve(undefined);
   };
   const failed = () => {
     if (busy) return;
@@ -390,7 +408,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     {choices.resolver && <PlaybackOptions stage="解析器" choices={choices.resolver} disabled={busy} onServer={serverId=>selectPlayback({resolverServers:{...selection.current.resolverServers,[choices.resolver!.pluginId]:serverId},resolverStreamIndex:0})} onStream={resolverStreamIndex=>selectPlayback({resolverStreamIndex})}/>}</>}
     <button disabled={busy||!active} onClick={refresh}>刷新播放</button><button disabled={busy||!active} onClick={()=>selectPlayback({serverId:undefined,resolverId:undefined,streamIndex:0,resolverStreamIndex:0,resolverServers:{}})}>使用預設播放選擇</button>
     <button disabled={busy||!detail} onClick={()=>setSwitching(true)}>換源</button>
-    {choices?.resolverRoute && <ResolverChooser key={choices.resolverRoute.host} route={choices.resolverRoute} busy={busy||!active} select={(resolverId,resolverHost)=>{const c=current.current;return c?play(c.ep,"switch",c.playlistId,{...selection.current,resolverId,resolverHost,resolverStreamIndex:0}):Promise.resolve(undefined);}}/>}</div></>;
+    {choices?.resolverRoute && <ResolverChooser key={choices.resolverRoute.host} route={choices.resolverRoute} busy={busy||!active} select={(resolverId,resolverHost)=>selectPlayback({resolverId,resolverHost,resolverStreamIndex:0})}/>}</div></>;
   const detailPanel=detail?<><div className="legacy-detail-summary">{poster&&<img src={poster} alt=""/>}<div><h2>{detail.title}</h2><p>{plugin.meta.name}</p>{detail.score!==undefined&&<strong>{detail.score.toFixed(1)} 分</strong>}<p>{detail.episodeCount||currentList?.episodes.length||0} 集</p></div></div><h3>簡介</h3><p className="hpp-description">{detail.description||"暫無簡介"}</p>
     <button onClick={()=>void host.put(plugin.meta.id,detail,{tracking:!entry?.tracking}).catch(e=>setError(pluginError(e)))}>{entry?.tracking?"取消追更":"追更"}</button>
     {resume&&<button disabled={busy} onClick={()=>{const list=detail.playlists.find(p=>p.id===resume.playlistId),ep=list?.episodes.find(e=>e.id===resume.episodeId);if(list&&ep){setPlaylist(list.id);void play(ep,"play",list.id);}else setError("上次分集暫未載入，請載入對應播放列表後選集。");}}>繼續觀看 · {Math.floor(resume.positionSec)} 秒</button>}

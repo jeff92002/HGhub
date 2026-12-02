@@ -22,6 +22,7 @@ impl WebLoginProvider for FixtureBrowser {
     ) -> BoxFuture<'static, Result<LoginCompletion>> {
         assert_eq!(plugin, PLUGIN);
         assert_eq!(request.url, format!("{SITE}/login"));
+        assert_eq!(request.done_when.url_prefix, Some(format!("{SITE}/account")));
         let (tx, rx) = oneshot::channel();
         self.0.send((cancel, tx)).unwrap();
         Box::pin(async move { Ok(rx.await.expect("window destroyed without cancellation")) })

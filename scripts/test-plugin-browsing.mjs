@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 export async function testPluginBrowsing({ page, dispatch, root, output, report, rail }) {
   const template = await readFile(join(root, "src-tauri/crates/hpp/tests/fixtures/browsing.js"), "utf8");
-  const ids = ["fixture.browse-a", "fixture.browse-b"], names = ["分頁影院甲", "分頁影院乙"];
+  const ids = ["all", "fixture.browse-b"], names = ["分頁影院甲", "分頁影院乙"];
   const call = async (id, actionId = "inspect") => {
     const r = await dispatch({ action: "call", params: { id, method: "ui.submit", args: { actionId, values: {} }, requestId: crypto.randomUUID() } });
     assert(r.ok, JSON.stringify(r)); return JSON.parse(r.value.message);
@@ -83,6 +83,7 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   await page.getByRole("button", { name: `${names[1]} · 0`, exact: true }).click();
   await page.getByRole("alert").filter({ hasText: "虛構單源搜尋失敗" }).waitFor();
   await page.getByRole("button", { name: `${names[0]} · 18`, exact: true }).click();
+  assert.equal(await page.getByRole("navigation", { name: "搜尋結果來源" }).getByRole("button", { name: "全部", exact: true }).getAttribute("aria-pressed"), "false");
   await page.getByRole("button", { name: /搜尋partial · 0/ }).waitFor();
   await openRecommendations(page,names[0]);
   const alpha = page.getByLabel(`${names[0]}的推薦`, {exact:true});

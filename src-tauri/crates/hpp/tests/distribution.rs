@@ -588,3 +588,131 @@ async fn update_url_precedes_origin_and_plaintext_distribution_is_rejected() {
         .message
         .contains("HTTPS"));
 }
+
+#[tokio::test]
+async fn host_filenames_and_long_ids_survive_restart_restore_and_removal() {
+    let root = tempfile::tempdir().unwrap();
+    let long_id = "x".repeat(64);
+    let ids = [
+        "library.json",
+        "updates.json",
+        "index.json",
+        "resolver-preferences.json",
+        &long_id,
+    ];
+    let manager = PluginManager::open(root.path().into()).unwrap();
+    for id in ids {
+        manager
+            .import_code_mode(SOURCE.replace("fixture.source", id), None, false, true)
+            .await
+            .unwrap();
+    }
+    for id in ["con.js", "lpt1.details", "fixture."] {
+        assert!(
+            manager
+                .import_code_mode(SOURCE.replace("fixture.source", id), None, false, true)
+                .await
+                .is_err(),
+            "{id}"
+        );
+    }
+    manager.set_enabled("library.json", true).await.unwrap();
+    let installed = manager
+        .import_code_mode(
+            code("1.1.0").replace("fixture.source", "library.json"),
+            None,
+            false,
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(installed.can_restore);
+    drop(manager);
+
+    // A previous version could create this plugin directory before the first library write.
+    std::fs::rename(
+        root.path().join(".plugin-library.json"),
+        root.path().join("library.json"),
+    )
+    .unwrap();
+    let manager = PluginManager::open(root.path().into()).unwrap();
+    let plugins = manager.list().await;
+    assert_eq!(plugins.len(), ids.len());
+    assert!(
+        plugins
+            .iter()
+            .find(|p| p.meta.id == "library.json")
+            .unwrap()
+            .can_restore
+    );
+    assert_eq!(
+        manager
+            .restore_previous("library.json")
+            .await
+            .unwrap()
+            .meta
+            .version,
+        "1.0.0"
+    );
+    for id in ids {
+        manager.remove(id).await.unwrap();
+    }
+    drop(manager);
+    assert!(PluginManager::open(root.path().into())
+        .unwrap()
+        .list()
+        .await
+        .is_empty());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn changing_a_selected_manifest_entry_to_a_link_requires_a_new_regular_file() {
+    let root = tempfile::tempdir().unwrap();
+    let manager = PluginManager::open(root.path().join("host")).unwrap();
+    let file = root.path().join("來源 A.js");
+    let list = root.path().join("list.json");
+    std::fs::write(&file, SOURCE).unwrap();
+    let title = "編".repeat(70);
+    std::fs::write(
+        &list,
+        json!({"name": title, "plugins": [
+            {"id":"fixture.source","name":"Source","version":"1.0.0","url":"來源%20A.js"}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let preview = manager
+        .preview_import(vec![list.to_str().unwrap().into()], "regular")
+        .await
+        .unwrap();
+    let install = manager
+        .apply_import(
+            &preview.token,
+            keys(&preview),
+            false,
+            true,
+            "confirm-regular",
+        )
+        .await
+        .unwrap();
+    let plugin = install.items[0].plugin.as_ref().unwrap();
+    assert_eq!(
+        plugin.origin.as_ref().unwrap().manifest_name,
+        Some("編".repeat(60))
+    );
+    manager.remove("fixture.source").await.unwrap();
+    let preview = manager
+        .preview_import(vec![list.to_str().unwrap().into()], "link")
+        .await
+        .unwrap();
+    let renamed = root.path().join("moved.js");
+    std::fs::rename(&file, &renamed).unwrap();
+    std::os::unix::fs::symlink(&renamed, &file).unwrap();
+    let install = manager
+        .apply_import(&preview.token, keys(&preview), false, true, "confirm-link")
+        .await
+        .unwrap();
+    assert!(install.items[0].error.is_some());
+    assert!(manager.list().await.is_empty());
+}

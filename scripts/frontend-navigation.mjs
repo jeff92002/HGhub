@@ -13,13 +13,32 @@ export const installedTab = page => page.getByRole("navigation", { name: "插件
 export const importTab = page => page.getByRole("navigation", { name: "插件中心分欄" }).getByRole("button", { name: /^導入與(列表)?訂閲$/ }).click();
 
 export async function playerPanel(page, panel) {
-  const heading = page.locator('.legacy-panel-heading');
-  if (await heading.count()) await heading.getByRole('button', {name: panel, exact: true}).click();
-  else if (panel === '詳情') await page.getByRole('button', {name: /查看詳情/}).click();
-  else await page.getByRole('button', {name: panel, exact: true}).click();
+  const title = panel === '播放設定' ? '畫質與線路' : panel === '詳情' ? '作品詳情' : panel;
+  const sheet = page.getByRole('dialog', { name: '作品詳情', exact: true });
+  if (await sheet.isVisible() && (panel === '詳情' || panel === '選集')) return;
+  const heading = page.locator('.legacy-panel-heading:visible');
+  if (await heading.getByRole('heading', { name: title, exact: true }).isVisible()) return;
+  if (await heading.count()) await heading.getByRole('button', { name: '關閉面板' }).click();
+  await page.locator('.hg-watching').hover();
+  if (panel === '選集') {
+    await page.getByRole('button', { name: '選集', exact: true }).click();
+    return;
+  }
+  await page.getByRole('button', { name: '更多', exact: true }).click();
+  await page.getByRole('button', { name: title, exact: true }).click();
 }
 export async function chooseEpisode(page, name) {
+  const sheet = page.getByRole('dialog', { name: '作品詳情', exact: true });
+  await sheet.or(page.locator('.hg-watching')).first().waitFor();
   await playerPanel(page, '選集');
   await page.getByRole('button', {name, exact: true}).click();
   await playerPanel(page, '播放設定');
+}
+
+export async function leavePlayer(page) {
+  const player = page.locator('.hg-watching:visible');
+  const close = player.getByRole('button', { name: '關閉面板', exact: true });
+  if (await close.isVisible()) await close.click();
+  await player.hover();
+  await player.getByRole('button', { name: '返回', exact: true }).click();
 }

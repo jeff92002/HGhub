@@ -11,9 +11,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = PathBuf::from(args.next().ok_or("expected plugin data directory")?);
     std::fs::create_dir_all(&root)?;
     hghub_hpp::proxy::bind(&root);
-    std::fs::create_dir_all(&root)?;
-    hghub_hpp::proxy::bind(&root);
-    let relaxed = args.any(|a| a == "--relaxed");
+    let args: Vec<_> = args.collect();
+    let relaxed = args.iter().any(|arg| arg == "--relaxed");
+    if args.iter().any(|arg| arg == "--fixture-tls") {
+        let cert = rcgen::generate_simple_self_signed(vec!["127.0.0.1".into()])?;
+        std::fs::write(root.join("fixture-cert.pem"), cert.cert.pem())?;
+        std::fs::write(root.join("fixture-key.pem"), cert.signing_key.serialize_pem())?;
+    }
     let manager = Arc::new(PluginManager::with_mode(
         root,
         if relaxed { Some(false) } else { None },

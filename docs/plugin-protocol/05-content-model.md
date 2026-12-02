@@ -227,7 +227,7 @@ interface Stream {
 `external.url` 是外部打开地址，允许 HTTP(S)、`magnet:`、`ed2k:`、`rtsp:`、`rtmp:`；
 HTTP 在此仅交给外部应用，不因 `allowInsecureHttp` 关闭而被当作宿主网络请求拒绝。
 宿主可以因平台没有处理程序而提示不支持；不得把这些地址交给媒体代理请求，也不接受 `javascript:`、`data:`、`file:`。
-其他业务资源仍遵循 HTTP(S) 规则。外部打开不传递宿主保存的 Cookie、请求头或变换。
+RTSP、RTMP 地址必须带主机名。带主机名的外部地址在交给系统时检查用户域名规则。其他业务资源仍遵循 HTTP(S) 规则。外部打开不传递宿主保存的 Cookie、请求头或变换。
 
 **播放线路**：一集有多个取流服务器时，插件在 `servers` 里列出它们，并在 `streams` 里给出
 默认（或被请求的）那一条线路的流。用户切换线路时，宿主带上 `serverId` 重新调用 `resolvePlayback`。

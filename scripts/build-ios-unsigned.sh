@@ -48,6 +48,17 @@ xcodebuild build \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
 
 APP="$ROOT/build_output/Build/Products/release-iphoneos/HGhub.app"
+python3 - "$APP/Info.plist" <<'PYTHON'
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as app_info:
+    ats = plistlib.load(app_info).get("NSAppTransportSecurity", {})
+if any(ats.get(key) for key in ("NSAllowsArbitraryLoads", "NSAllowsArbitraryLoadsInWebContent", "NSAllowsArbitraryLoadsForMedia")):
+    sys.exit("Packaged app enables a global transport security exception")
+if not ats.get("NSExceptionDomains", {}).get("127.0.0.1", {}).get("NSExceptionAllowsInsecureHTTPLoads"):
+    sys.exit("Packaged app lacks the loopback playback exception")
+PYTHON
 EXECUTABLE=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
 test -s "$APP/$EXECUTABLE"
 file "$APP/$EXECUTABLE" | grep 'Mach-O.*arm64'

@@ -9,7 +9,8 @@ import { invoke } from "@tauri-apps/api/core";
 
 /* 运行期错误统一落到 debug.log，便于自查 */
 function report(kind: string, msg: string) {
-  invoke("debug_log", { msg: `[${kind}] ${msg}` }).catch(() => {});
+  const excerpt = msg.slice(0, 8192).replace(/[\uD800-\uDBFF]$/, "");
+  invoke("debug_log", { msg: `[${kind}] ${excerpt}` }).catch(() => {});
 }
 window.addEventListener("error", (e) => {
   report("error", `${e.message} @ ${e.filename}:${e.lineno}:${e.colno}`);

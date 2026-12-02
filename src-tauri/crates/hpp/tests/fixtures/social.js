@@ -38,6 +38,13 @@ export default function(hg) {
       async listFollowing(args) { await signedIn(); await record("library.listFollowing", args); return { items: [{ id: args.cursor ? "author:two" : "creator:opaque", name: args.cursor ? "第二位作者" : "虛構作者", avatar: base + "/cover.svg" }], next: args.cursor ? null : "following:next" }; },
     },
     progress: { async report(args) { await record("progress.report", args); await signedIn(); } },
-    ui: { getActions() { return [{ id: "events", label: "讀取虛構事件", form: { fields: [] } }]; }, async submit() { const keys = await hg.storage.keys("event."); const events = await Promise.all(keys.map(key => hg.storage.get(key))); return { status: "ok", message: JSON.stringify(events) }; } },
+    ui: {
+      getActions() { return [{ id: "events", label: "讀取虛構事件", form: { fields: [] } }]; },
+      async submit() {
+        const events = [];
+        for (const key of await hg.storage.keys("event.")) events.push(await hg.storage.get(key));
+        return { status: "ok", message: JSON.stringify(events) };
+      },
+    },
   };
 }

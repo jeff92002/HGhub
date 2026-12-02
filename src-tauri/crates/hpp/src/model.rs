@@ -218,7 +218,7 @@ pub fn external_url(raw: &str) -> Result<ExternalUrl> {
             host: None,
         });
     }
-    let target = url::Url::parse(raw).map_err(|_| PluginError::invalid("需要絕對資源地址"))?;
+    let mut target = url::Url::parse(raw).map_err(|_| PluginError::invalid("需要絕對資源地址"))?;
     if !matches!(
         target.scheme(),
         "http" | "https" | "magnet" | "ed2k" | "rtsp" | "rtmp"
@@ -226,6 +226,13 @@ pub fn external_url(raw: &str) -> Result<ExternalUrl> {
         || target.password().is_some()
     {
         return Err(PluginError::invalid("資源地址協議或認證資訊不合法"));
+    }
+    if matches!(target.scheme(), "rtsp" | "rtmp") {
+        // These schemes have opaque hosts in the URL parser. Match HTTP's IP/IDNA
+        // normalization so the confirmation, domain rules and OS see the same host.
+        let raw_host = target.host_str().ok_or_else(|| PluginError::invalid("串流地址缺少主機名"))?;
+        let host = url::Host::parse(raw_host).map_err(|_| PluginError::invalid("串流主機名無效"))?;
+        target.set_host(Some(&host.to_string())).map_err(|_| PluginError::invalid("串流主機名無效"))?;
     }
     let canonical = target.to_string();
     if canonical.len() > 8192 {

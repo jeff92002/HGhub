@@ -35,7 +35,7 @@ pub fn debug_log(app: tauri::AppHandle, msg: String) -> Result<(), String> {
 #[tauri::command]
 pub async fn open_url(app: tauri::AppHandle, url: String, plugin_id: Option<String>) -> Result<(), String> {
     let target = crate::network_policy::parse_target(&url)?;
-    if let Some(id) = plugin_id { check_handoff(&app, &id, target.scheme(), target.host_str()).await?; }
+    if let Some(id) = plugin_id { check_handoff(&app, &id, target.host_str()).await?; }
     app.opener()
         .open_url(target.as_str(), None::<&str>)
         .map_err(|e| e.to_string())
@@ -44,16 +44,16 @@ pub async fn open_url(app: tauri::AppHandle, url: String, plugin_id: Option<Stri
 #[tauri::command]
 pub async fn open_external_media(app: tauri::AppHandle, url: String, plugin_id: String) -> Result<(), String> {
     let target = hghub_hpp::model::external_url(&url).map_err(|e| e.message)?;
-    check_handoff(&app, &plugin_id, &target.scheme, target.host.as_deref()).await?;
+    check_handoff(&app, &plugin_id, target.host.as_deref()).await?;
     app.opener().open_url(target.canonical, None::<&str>).map_err(|e| e.to_string())
 }
 
-async fn check_handoff(app: &tauri::AppHandle, id: &str, scheme: &str, hostname: Option<&str>) -> Result<(),String> {
+async fn check_handoff(app: &tauri::AppHandle, id: &str, hostname: Option<&str>) -> Result<(),String> {
     let host = app.state::<crate::plugins::PluginHost>();
     let manager = host.manager(app).await.map_err(|e| e.message)?;
     let meta = manager.meta(id).await.map_err(|e|e.message)?;
-    if matches!(scheme, "http" | "https") {
-        manager.domain_guard.authorize(&meta.id,&meta.name,hostname.ok_or("缺少域名")?,"交給外部應用").map_err(|e|e.message)?;
+    if let Some(hostname) = hostname {
+        manager.domain_guard.authorize(&meta.id,&meta.name,hostname,"交給外部應用").map_err(|e|e.message)?;
     }
     Ok(())
 }

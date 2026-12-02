@@ -33,11 +33,25 @@ pub(super) struct BufferedResponse {
     pub url: Url,
     pub headers: HeaderMap,
     pub bytes: Vec<u8>,
-    pub redacted: bool,
+    pub allows_storage: bool,
 }
 
 pub(super) struct Flight {
     pub(super) result: watch::Sender<Option<Result<Arc<BufferedResponse>>>>,
+}
+
+fn allows_http_storage(headers: &HeaderMap) -> bool {
+    !headers.contains_key("set-cookie")
+        && [("cache-control", "no-store"), ("vary", "*")]
+            .iter()
+            .all(|&(header, forbidden)| {
+                headers.get_all(header).iter().all(|value| {
+                    value.to_str().is_ok_and(|s| {
+                        s.split(',')
+                            .all(|token| !token.trim().eq_ignore_ascii_case(forbidden))
+                    })
+                })
+            })
 }
 
 impl Network {
@@ -242,7 +256,8 @@ impl Network {
         max: usize,
         account_epoch: u64,
         cancel: &CancellationToken,
-    ) -> Result<Arc<BufferedResponse>> {
+    ) -> Result<(Arc<BufferedResponse>, bool)> {
+        let mut allows_storage = true;
         let initial = target.origin();
         for hop in 0..=5 {
             target.set_fragment(None);
@@ -258,12 +273,14 @@ impl Network {
                 account_epoch,
             )?;
             let response = self.shared_hop(outgoing, follow, max, cancel).await?;
+            allows_storage &= response.allows_storage;
             if let Some(next) =
                 self.redirect(&target, response.status, &response.headers, follow, hop)?
             {
                 target = next;
             } else {
-                return Ok(response);
+                let cacheable = allows_storage && response.status.is_success();
+                return Ok((response, cacheable));
             }
         }
         unreachable!("redirect rejects a sixth hop")
@@ -294,7 +311,8 @@ impl Network {
             url: response.url().clone(),
             headers: response.headers().clone(),
             bytes,
-            redacted: response.extensions().get::<RedactedSetCookie>().is_some(),
+            allows_storage: response.extensions().get::<RedactedSetCookie>().is_none()
+                && allows_http_storage(response.headers()),
         }))
     }
 
@@ -312,9 +330,7 @@ impl Network {
             return self.read_hop(outgoing, follow, max, cancel).await;
         }
         let key = json!([
-            self.guard.generation(),
-            crate::proxy::generation(),
-            self.strict(),
+            self.cache_policy(),
             outgoing.target.as_str(),
             outgoing
                 .headers

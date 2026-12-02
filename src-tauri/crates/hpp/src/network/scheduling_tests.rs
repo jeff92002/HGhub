@@ -43,6 +43,22 @@ async fn serve(
             .body(Body::empty())
             .unwrap();
     }
+    if uri.path() == "/cache-control" {
+        return response
+            .header("cache-control", "no-store")
+            .header("cache-control", "max-age=60")
+            .body(Body::from("ready"))
+            .unwrap();
+    }
+    if uri.path() == "/vary-redirect" {
+        return response
+            .status(302)
+            .header("location", "/immediate")
+            .header("vary", "*")
+            .header("vary", "Accept")
+            .body(Body::empty())
+            .unwrap();
+    }
     if uri.path() == "/immediate" {
         return response.body(Body::from("ready")).unwrap();
     }
@@ -534,5 +550,45 @@ async fn user_domain_rules_stop_direct_and_redirected_requests_before_contact() 
     assert!(network.fetch(Transfer::from_json(cached),cancel).await.is_err());
     assert!(!network.guard.activity().to_string().contains("private=value"));
     assert_eq!(fixture.seen.lock().unwrap().len(),3);
+    server.abort();
+}
+
+#[tokio::test]
+async fn cache_respects_every_hops_headers_and_current_network_mode() {
+    let (base, _, server) = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut net = network(dir.path());
+    let request = |path, language| {
+        Transfer::from_json(json!({
+            "url":format!("{base}/{path}"),
+            "credentials":"omit",
+            "cache":{"ttlSec":60,"staleIfErrorSec":60},
+            "headers":{"X-Language":language},
+        }))
+    };
+    for path in ["cache-control", "vary-redirect"] {
+        for _ in 0..2 {
+            let reply = net
+                .fetch(request(path, "en"), CancellationToken::new())
+                .await
+                .unwrap();
+            assert_eq!(reply.json()["fromCache"], false);
+        }
+    }
+    // Opaque header values partition representations, including valid non-ASCII bytes.
+    for (language, hit) in [("中文", false), ("日本語", false), ("中文", true)] {
+        let reply = net
+            .fetch(request("immediate", language), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(reply.json()["fromCache"], hit);
+    }
+    // A policy change must affect the next lookup, including fresh previously cached data.
+    Arc::get_mut(&mut net).unwrap().strict_override = Some(true);
+    let err = net
+        .fetch(request("immediate", "中文"), CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "NETWORK");
     server.abort();
 }

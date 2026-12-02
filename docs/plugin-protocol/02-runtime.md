@@ -34,7 +34,7 @@
 | `setTimeout`、`clearTimeout` | 归属于创建它的调用，随该调用结束清理；无 `setInterval` |
 | `queueMicrotask` | — |
 | `TextEncoder`、`TextDecoder` | 保证 UTF-8；其他字符集需特性 `charset.legacy` |
-| `URL`、`URLSearchParams` | WHATWG URL 语义 |
+| `URL`、`URLSearchParams` | WHATWG URL 语义；从字符串解析查询参数时，每组名称和值及其数组合计占用三个可传递值节点，最多 43690 组 |
 | `atob`、`btoa` | — |
 | `AbortController`、`AbortSignal` | — |
 | `structuredClone` | 仅支持可传递值 |
@@ -75,7 +75,7 @@ export default function (hg) { /* 返回插件对象 */ }
 
 - 值为 `undefined` 的对象属性在传递时被丢弃。
 - `Date`、`Map`、`Set`、类实例、函数、`Symbol`、`BigInt` 不可传递。
-- 对象嵌套深度 ≤ 32；单次调用的参数或返回值 ≤ 8 MiB。当前宿主在复制返回值时累计大小，每个返回值最多 131072 个值（含容器）；错误对象限 16 KiB、2048 个值。超限时该调用失败。
+- 对象嵌套深度 ≤ 32；单次调用的参数或返回值 ≤ 8 MiB。当前宿主在复制插件返回值及插件传给宿主 API 的参数时累计大小，每次最多 131072 个值（含容器）；错误对象限 16 KiB、2048 个值。超限时该调用失败。
 - 传递是**按值复制**：任何一方之后修改对象都不影响另一方。
 
 以上限制适用于能力方法的业务参数、业务返回值与持久数据。以下为运行时绑定对象，不走可传递值序列化：

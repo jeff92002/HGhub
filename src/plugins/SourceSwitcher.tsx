@@ -13,32 +13,32 @@ export default function SourceSwitcher({ plugin, detail, previousEpisode, getPos
 }) {
   const host = useHost(), request = usePluginRequests(), searchEpoch = useRef(0), targetEpoch = useRef(0);
   const [hits, setHits] = useState<SourceCandidate[]>([]), [linked, setLinked] = useState<LibraryEntry[]>([]);
-  const [errors, setErrors] = useState<Record<string, string>>({}), [loading, setLoading] = useState<Record<string, boolean>>({});
+  const [errors, setErrors] = useState(() => new Map<string, string>()), [loading, setLoading] = useState(() => new Map<string, boolean>());
   const [chosen, setChosen] = useState<SourceCandidate | null>(null), [target, setTarget] = useState<MediaDetail | null>(null);
   const [episodeKey, setEpisodeKey] = useState(""), [saved, setSaved] = useState<LocalProgress | null>(null), [usePosition, setUsePosition] = useState(false);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [progressReady, setProgressReady] = useState(false);
-  const [pages, setPages] = useState<Record<string, Page<MediaItem>>>({});
+  const [pages, setPages] = useState(() => new Map<string, Page<MediaItem>>());
   const commitLock = useRef(false), dialog = useRef<HTMLDivElement>(null);
   const available = host.sources.filter(p => p.meta.id !== plugin.meta.id && p.methods.includes("media.getDetail"));
   const searchable = available.filter(p => p.methods.includes("search.search"));
   const availableIds = available.map(p => p.meta.id + p.revision).join("|");
   const search = async (p: InstalledPlugin, n: number, cursor?: string) => {
-    setLoading(old => ({ ...old, [p.meta.id]: true })); setErrors(old => ({ ...old, [p.meta.id]: "" }));
+    setLoading(old => new Map(old).set(p.meta.id, true)); setErrors(old => new Map(old).set(p.meta.id, ""));
     try {
       const result = await request<Page<MediaItem>>("call", { id: p.meta.id, method: "search.search", args: { query: detail.title, cursor, limit: 30 } });
       if (n !== searchEpoch.current) return;
-      setPages(old => ({ ...old, [p.meta.id]: { ...result, next: result.next === cursor ? null : result.next } }));
+      setPages(old => new Map(old).set(p.meta.id, { ...result, next: result.next === cursor ? null : result.next }));
       setHits(old => {
         const keep = cursor ? old : old.filter(h => h.pluginId !== p.meta.id);
         const ids = new Set(keep.filter(h => h.pluginId === p.meta.id).map(h => h.item.id));
         return [...keep, ...result.items.filter(item => { if (ids.has(item.id)) return false; ids.add(item.id); return true; }).map(item => ({ pluginId: p.meta.id, item }))];
       });
-    } catch (e) { if (n === searchEpoch.current && (e as { code?: string }).code !== "CANCELLED") setErrors(old => ({ ...old, [p.meta.id]: pluginError(e) })); }
-    finally { if (n === searchEpoch.current) setLoading(old => ({ ...old, [p.meta.id]: false })); }
+    } catch (e) { if (n === searchEpoch.current && (e as { code?: string }).code !== "CANCELLED") setErrors(old => new Map(old).set(p.meta.id, pluginError(e))); }
+    finally { if (n === searchEpoch.current) setLoading(old => new Map(old).set(p.meta.id, false)); }
   };
   useEffect(() => {
     const n = ++searchEpoch.current; let live = true;
-    setHits([]); setPages({}); setErrors({}); setLoading({}); setChosen(null); setTarget(null); setBusy(false);
+    setHits([]); setPages(new Map()); setErrors(new Map()); setLoading(new Map()); setChosen(null); setTarget(null); setBusy(false);
     void request<LibraryEntry[]>("library.sources.get", { pluginId: plugin.meta.id, mediaId: detail.id }).then(result => { if (live) setLinked(result); }).catch(e => { if (live) setError(pluginError(e)); });
     for (const source of searchable) void search(source, n);
     return () => { live = false; searchEpoch.current++; targetEpoch.current++; request.cancelAll(); };
@@ -114,8 +114,8 @@ export default function SourceSwitcher({ plugin, detail, previousEpisode, getPos
       {!chosen ? <><p className="hpp-muted">確認其他來源後保留原來源的收藏和進度。</p>
         {!available.length && <p>沒有其他可用資料源，請先導入並啓用資料源。</p>}
         <div className="hpp-source-candidates">{candidates.map(hit => <button key={JSON.stringify([hit.pluginId, hit.item.id])} onClick={() => void choose(hit)}><strong>{hit.item.title}</strong><span>{available.find(p => p.meta.id === hit.pluginId)?.meta.name} · {[hit.item.year, hit.item.type].filter(Boolean).join(" · ")}</span><small>{!metadataCompatible(detail, hit.item) ? "年份或類型不同，請確認作品" : sourceScore(detail, hit.item) >= 1000 ? "標題一致" : "相似候選，請確認作品"}{linked.some(e => e.pluginId === hit.pluginId && e.mediaId === hit.item.id) ? " · 已關聯" : ""}</small></button>)}</div>
-        {searchable.map(p => <section key={p.meta.id}><Notice error={errors[p.meta.id] || ""}/>{loading[p.meta.id] && <p>正在搜尋 {p.meta.name}…</p>}{errors[p.meta.id] && <button onClick={() => void search(p, searchEpoch.current)}>重試換源搜尋 · {p.meta.name}</button>}{pages[p.meta.id]?.next && <button disabled={loading[p.meta.id]} onClick={() => void search(p, searchEpoch.current, pages[p.meta.id].next!)}>更多換源候選 · {p.meta.name}</button>}</section>)}
-        {!candidates.length && !Object.values(loading).some(Boolean) && <p>未找到候選，可重試其他來源或先在搜尋頁查找。</p>}</>
+        {searchable.map(p => <section key={p.meta.id}><Notice error={errors.get(p.meta.id) || ""}/>{loading.get(p.meta.id) && <p>正在搜尋 {p.meta.name}…</p>}{errors.get(p.meta.id) && <button onClick={() => void search(p, searchEpoch.current)}>重試換源搜尋 · {p.meta.name}</button>}{pages.get(p.meta.id)?.next && <button disabled={loading.get(p.meta.id)} onClick={() => void search(p, searchEpoch.current, pages.get(p.meta.id)?.next ?? undefined)}>更多換源候選 · {p.meta.name}</button>}</section>)}
+        {!candidates.length && !searchable.some(p => loading.get(p.meta.id)) && <p>未找到候選，可重試其他來源或先在搜尋頁查找。</p>}</>
         : <><button disabled={busy} onClick={() => { targetEpoch.current++; setChosen(null); setTarget(null); setError(""); }}>返回候選來源</button>
           <h3>{available.find(p => p.meta.id === chosen.pluginId)?.meta.name} · {target?.title || chosen.item.title}</h3>
           {busy && !target && <p>正在讀取候選詳情…</p>}

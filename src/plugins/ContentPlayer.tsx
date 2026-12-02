@@ -17,8 +17,9 @@ export default function ContentPlayer({ plugin, action, contentId, active = true
   const selection = useRef(initialPlaybackSelection(plugin.meta.id)), position = useRef(initialPosition), refreshed = useRef(false);
   const [media, setMedia] = useState<PreparedMedia | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [choices, setChoices] = useState<PreparedMedia["choices"] | null>(null);
-  const prepare = async (reason: "play" | "refresh", chosen = selection.current) => {
-    const n = ++epoch.current; request.cancelAll(); setBusy(true); setError(""); setChoices(null);
+  const prepare = async (reason: "play" | "refresh", chosen = selection.current, keepResolverChooser = false) => {
+    const n = ++epoch.current; request.cancelAll(); setBusy(true); setError("");
+    if (!keepResolverChooser) setChoices(null);
     const previous = session.current;
     try {
       const { serverId, ...options } = chosen;
@@ -60,7 +61,7 @@ export default function ContentPlayer({ plugin, action, contentId, active = true
     </div>
     {choices?.resolverRoute && <ResolverChooser key={choices.resolverRoute.host} route={choices.resolverRoute} busy={busy || !active} select={(resolverId, resolverHost) => {
       refreshed.current = false;
-      return prepare("play", { ...selection.current, resolverId, resolverHost, resolverStreamIndex: 0 });
+      return prepare("play", { ...selection.current, resolverId, resolverHost, resolverStreamIndex: 0 }, true);
     }}/>}
     </details>
   </section>;

@@ -23,6 +23,18 @@ pub fn now() -> u64 {
         .unwrap_or_default()
         .as_millis() as u64
 }
+pub(crate) fn is_link(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        // FILE_ATTRIBUTE_REPARSE_POINT includes directory junctions and symlinks.
+        std::os::windows::fs::MetadataExt::file_attributes(metadata) & 0x400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.is_symlink()
+    }
+}
+
 pub(crate) fn private_dir(path: &std::path::Path) -> std::io::Result<()> {
     let mut builder = std::fs::DirBuilder::new();
     builder.recursive(true);

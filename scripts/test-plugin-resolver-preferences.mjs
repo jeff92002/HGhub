@@ -1,4 +1,4 @@
-import { openRecommendations, selectCategorySource, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
+import { openRecommendations, selectCategorySource, playerPanel, chooseEpisode, leavePlayer } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -49,7 +49,14 @@ export async function testResolverPreferences({ page, dispatch, base, output, re
   await chooser.getByRole("heading", { name: "解析器 · playback-b.example", exact: true }).waitFor();
   assert.equal(await page.locator("video").count(), 0, "Prior manual selection must not follow a source to another page host");
   assert.equal(await chooser.getByRole("checkbox", { name: "記住這個站點的選擇", exact: true }).isChecked(), false);
-  await choose(names[0]).click(); await playing();
+  const bProgress = { pluginId: sourceId, mediaId: "route", playlistId: "main", episodeId: "b" };
+  assert((await dispatch({ action: "library.progress.set", params: { ...bProgress, positionSec: 2 } })).ok);
+  const resumed = page.waitForResponse(response => {
+    if (!response.url().endsWith("/__hpp_test_ipc")) return false;
+    const { action, params } = response.request().postDataJSON();
+    return action === "library.progress.set" && params.episodeId === "b" && params.positionSec >= 2;
+  });
+  await choose(names[0]).click(); await resumed; await playing();
   assert.equal((await preferences())["playback-b.example"], undefined);
   await chooseEpisode(page, '站點甲'); await selected(names[1]); await playing();
   await chooseEpisode(page, '指定解析器'); await chooser.waitFor({ state: "hidden" }); await playing();
@@ -58,7 +65,7 @@ export async function testResolverPreferences({ page, dispatch, base, output, re
   await page.reload(); await openDetail();
   await chooseEpisode(page, '站點甲'); await selected(names[1]); await playing();
   // ContentPlayer (live) shares exactly the same selection and remember flow.
-  await rail.getByRole("button", { name: "首頁", exact: true }).click();
+  await leavePlayer(page);
   await selectCategorySource(page,"站點路由影院");
   await page.getByRole("button", { name: "直播 · 站點路由影院", exact: true }).click();
   await page.getByRole("button", { name: /站點甲直播/ }).click(); await page.locator(".hpp-content-settings summary").click(); await selected(names[1]); await playing();

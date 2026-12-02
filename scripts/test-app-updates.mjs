@@ -34,8 +34,8 @@ respond(release());
 assert.deepEqual(await checkAppUpdate('0.0.1', controller.signal), { tag: 'v0.0.2', url: release().html_url, available: true, windowsInstaller: false });
 assert.equal((await checkAppUpdate('0.0.2', controller.signal)).available, false);
 assert.equal((await checkAppUpdate('0.0.3', controller.signal)).available, false);
-const asset = { name: 'HGhub_0.0.2_x64-setup.exe', state: 'uploaded', digest: 'sha256:' + 'a'.repeat(64) };
-for (const [candidate, expected] of [[asset, true], [{ ...asset, digest: null }, false], [{ ...asset, name: 'HGhub.exe' }, false]]) {
+const asset = { name: 'HGhub_0.0.2_x64-setup.exe', state: 'uploaded', size: 20, digest: 'sha256:' + 'a'.repeat(64) };
+for (const [candidate, expected] of [[asset, true], [{ ...asset, digest: null }, false], [{ ...asset, size: 0 }, false], [{ ...asset, size: 256 * 1024 * 1024 + 1 }, false], [{ ...asset, name: 'HGhub.exe' }, false]]) {
   respond({ ...release(), assets: [candidate] });
   assert.equal((await checkAppUpdate('0.0.1', controller.signal)).windowsInstaller, expected);
 }
@@ -47,11 +47,14 @@ for (const [body, status, headers, pattern] of [
   [{}, 403, { 'x-ratelimit-remaining': '0' }, /次數已達上限/], [{}, 429, {}, /次數已達上限/],
   [{}, 403, {}, /HTTP 403/], [{}, 500, {}, /HTTP 500/],
   [{ ...release(), prerelease: true }, 200, {}, /發佈資訊無效/],
+  [release('v0.1.0-beta.1'), 200, {}, /發佈資訊無效/],
   [{ ...release(), draft: true }, 200, {}, /發佈資訊無效/],
   [{ ...release(), html_url: 'https://example.com/update' }, 200, {}, /發佈連結無效/],
   [{ ...release(), html_url: release('v9.0.0').html_url }, 200, {}, /發佈連結無效/],
   [{}, 200, {}, /發佈資訊無效/],
 ]) { respond(body, status, headers); await assert.rejects(checkAppUpdate('0.0.1', controller.signal), pattern); }
+respond({ ...release(), body: "x".repeat(4 * 1024 * 1024) });
+await assert.rejects(checkAppUpdate('0.0.1', controller.signal), /發佈資訊無效/);
 globalThis.fetch = async () => new Response('<html>bad gateway</html>');
 await assert.rejects(checkAppUpdate('0.0.1', controller.signal), /發佈資訊無效/);
 globalThis.fetch = async () => { throw new TypeError('Failed to fetch'); };

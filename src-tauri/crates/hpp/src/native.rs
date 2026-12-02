@@ -1,4 +1,7 @@
-use crate::{wire::Transfer, PluginError, Result};
+use crate::{
+    wire::{Transfer, MAX_TRANSFER_NODES},
+    PluginError, Result,
+};
 use aes::cipher::{BlockDecrypt, BlockEncrypt, KeyInit, KeyIvInit, StreamCipher};
 use base64::Engine;
 use rsa::{pkcs1::DecodeRsaPublicKey, pkcs8::DecodePublicKey, PublicKey};
@@ -424,9 +427,13 @@ impl Native {
                 }
                 json!({"href":u.as_str(),"origin":u.origin().ascii_serialization(),"protocol":format!("{}:",u.scheme()),"username":u.username(),"password":u.password().unwrap_or(""),"hostname":u.host_str().unwrap_or(""),"host":format!("{}{}",u.host_str().unwrap_or(""),u.port().map(|p|format!(":{p}")).unwrap_or_default()),"port":u.port().map(|p|p.to_string()).unwrap_or_default(),"pathname":u.path(),"search":u.query().map(|s|format!("?{s}")).unwrap_or_default(),"hash":u.fragment().map(|s|format!("#{s}")).unwrap_or_default()})
             }
-            "url.queryParse" => json!(url::form_urlencoded::parse(string("text")?.as_bytes())
-                .into_owned()
-                .collect::<Vec<_>>()),
+            "url.queryParse" => {
+                let query = v["text"]
+                    .as_str()
+                    .ok_or_else(|| PluginError::invalid("缺少文本參數 text"))?;
+                // The output contains one outer array and three values per key/value pair.
+                return query_pairs(query, (MAX_TRANSFER_NODES - 1) / 3);
+            }
             "url.queryEncode" => {
                 let mut s = url::form_urlencoded::Serializer::new(String::new());
                 for pair in v["pairs"]
@@ -550,6 +557,35 @@ impl Native {
         Ok(Transfer::from_json(json_result))
     }
 }
+fn query_pairs(query: &str, max_pairs: usize) -> Result<Transfer> {
+    let mut pairs = Vec::new();
+    for (key, value) in url::form_urlencoded::parse(query.as_bytes()) {
+        if pairs.len() == max_pairs {
+            return Err(PluginError::invalid("URL 查詢參數數量超限"));
+        }
+        pairs.push(Transfer::Array(vec![
+            Transfer::String(key.into_owned()),
+            Transfer::String(value.into_owned()),
+        ]));
+    }
+    Ok(Transfer::Array(pairs))
+}
+
+#[cfg(test)]
+mod query_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_query_keeps_duplicate_names_order_and_decoding() {
+        let input = "label=A+B&label=%E5%A5%BD";
+        assert_eq!(
+            query_pairs(input, 2).unwrap().json(),
+            json!([["label", "A B"], ["label", "好"]])
+        );
+        assert_eq!(query_pairs(input, 1).unwrap_err().code, "INVALID_ARGUMENT");
+    }
+}
+
 pub(crate) fn aes_transform(
     v: &Value,
     key: Vec<u8>,

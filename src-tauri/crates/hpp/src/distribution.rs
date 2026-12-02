@@ -272,6 +272,31 @@ fn manifest(text: &str) -> Result<Option<Value>> {
         Err(_) => Ok(None),
     }
 }
+// Win32 treats device names (also with extensions) and trailing dots/spaces as aliases.
+#[cfg(any(windows, test))]
+fn portable_file_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    !name.ends_with(['.', ' '])
+        && !matches!(
+            stem.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+        && !stem
+            .strip_prefix("COM")
+            .or_else(|| stem.strip_prefix("LPT"))
+            .is_some_and(|port| {
+                matches!(
+                    port,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+}
+
 fn resolve_entry(
     base: &str,
     reference: &str,
@@ -297,12 +322,36 @@ fn resolve_entry(
             .ok_or_else(|| PluginError::new("UNSUPPORTED", "當前宿主不支持目錄授權"))?
             .resolve_relative(base, reference);
     }
-    let base = Url::from_file_path(base).map_err(|_| PluginError::invalid("本地列表路徑無效"))?;
-    base.join(reference)
-        .map_err(|_| PluginError::invalid("本地條目路徑無效"))?
-        .to_file_path()
-        .map(|p| p.to_string_lossy().into_owned())
-        .map_err(|_| PluginError::invalid("本地列表條目只能使用檔案或 HTTPS 地址"))
+    // Resolve file references by path segment. URL joining also accepts absolute file URLs
+    // and network authorities, which a manifest is not authorised to select.
+    let invalid = || PluginError::invalid("本地列表條目必須使用列表目錄內的相對路徑");
+    if reference.is_empty() || reference.starts_with('/') || reference.contains(['?', '#']) {
+        return Err(invalid());
+    }
+    let folder = Path::new(base).parent().ok_or_else(invalid)?;
+    let mut relative = std::path::PathBuf::new();
+    for raw in reference.split('/') {
+        let part = percent_encoding::percent_decode_str(raw)
+            .decode_utf8()
+            .map_err(|_| invalid())?;
+        match part.as_ref() {
+            "" | "." => {}
+            ".." if relative.pop() => {}
+            ".." => return Err(invalid()),
+            name if !name.contains(['/', '\\', ':']) && !name.chars().any(char::is_control) => {
+                #[cfg(windows)]
+                if !portable_file_name(name) {
+                    return Err(invalid());
+                }
+                relative.push(name);
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    if relative.as_os_str().is_empty() {
+        return Err(invalid());
+    }
+    Ok(folder.join(relative).to_string_lossy().into_owned())
 }
 
 impl PluginManager {
@@ -319,7 +368,12 @@ impl PluginManager {
             net.with_guard(self.domain_guard.clone())
         })
     }
-    async fn load_document(&self, location: &str, cancel: &CancellationToken) -> Result<Document> {
+    async fn load_document(
+        &self,
+        location: &str,
+        manifest: Option<&str>,
+        cancel: &CancellationToken,
+    ) -> Result<Document> {
         if cancel.is_cancelled() {
             return Err(PluginError::cancelled());
         }
@@ -362,7 +416,37 @@ impl PluginManager {
             })
         } else {
             use std::io::Read;
-            let path = Path::new(location).canonicalize()?;
+            let path = Path::new(location);
+            if let Some(manifest) = manifest {
+                // Recheck when the user confirms the preview. A directory link may have
+                // appeared since preview, and resolving a Windows junction can contact a share.
+                let folder = Path::new(manifest)
+                    .parent()
+                    .ok_or_else(|| PluginError::invalid("本地列表路徑無效"))?;
+                let mut current = folder.to_path_buf();
+                let relative = path
+                    .strip_prefix(folder)
+                    .map_err(|_| PluginError::invalid("本地列表條目越出目錄"))?;
+                for component in relative.components() {
+                    if !matches!(component, std::path::Component::Normal(_)) {
+                        return Err(PluginError::invalid("本地列表條目越出目錄"));
+                    }
+                    current.push(component);
+                    let meta = current.symlink_metadata()?;
+                    if crate::store::is_link(&meta) {
+                        return Err(PluginError::invalid("本地列表條目不能經過檔案或目錄連結"));
+                    }
+                }
+            }
+            let path = path.canonicalize()?;
+            if let Some(folder) = manifest.and_then(|m| Path::new(m).parent()) {
+                if !path.starts_with(folder) {
+                    return Err(PluginError::invalid("本地列表條目越出目錄"));
+                }
+            }
+            if !path.is_file() {
+                return Err(PluginError::invalid("請選擇一般插件檔案"));
+            }
             let mut bytes = vec![];
             std::fs::File::open(&path)?
                 .take((JS_LIMIT + 1) as u64)
@@ -391,6 +475,10 @@ impl PluginManager {
         let installed = self.plugins.read().await.clone();
         if let Some(list) = manifest(&document.text)? {
             let mut items = vec![];
+            // This display label is copied into every installed plugin origin.
+            let manifest_name = list["name"]
+                .as_str()
+                .map(|s| s.chars().take(60).collect::<String>());
             for entry in list["plugins"].as_array().unwrap() {
                 if cancel.is_cancelled() {
                     return Err(PluginError::cancelled());
@@ -438,7 +526,7 @@ impl PluginManager {
                         kind: "manifest".into(),
                         location: source,
                         manifest: Some(location.into()),
-                        manifest_name: list["name"].as_str().map(String::from),
+                        manifest_name: manifest_name.clone(),
                     },
                     code: None,
                     revision: None,
@@ -495,7 +583,7 @@ impl PluginManager {
         let single = locations.len() == 1;
         for location in locations {
             let result: Result<_> = async {
-                let document = self.load_document(&location, &op.cancel).await?;
+                let document = self.load_document(&location, None, &op.cancel).await?;
                 let location = if remote(&location) {
                     location.clone()
                 } else {
@@ -628,9 +716,13 @@ impl PluginManager {
                 let code = match &candidate.code {
                     Some(c) => c.clone(),
                     None => {
-                        self.load_document(&candidate.origin.location, &op.cancel)
-                            .await?
-                            .text
+                        self.load_document(
+                            &candidate.origin.location,
+                            candidate.origin.manifest.as_deref(),
+                            &op.cancel,
+                        )
+                        .await?
+                        .text
                     }
                 };
                 self.install_code(
@@ -724,7 +816,7 @@ impl PluginManager {
                 .manifest
                 .as_ref()
                 .ok_or_else(|| PluginError::invalid("缺少來源列表"))?;
-            let document = self.load_document(location, cancel).await?;
+            let document = self.load_document(location, None, cancel).await?;
             if manifest(&document.text)?.is_none() {
                 return Err(PluginError::invalid("來源列表已不再是 JSON 插件列表"));
             }
@@ -744,12 +836,21 @@ impl PluginManager {
             }
             next_origin = candidate.origin;
             let code = self
-                .load_document(&next_origin.location, cancel)
+                .load_document(
+                    &next_origin.location,
+                    next_origin.manifest.as_deref(),
+                    cancel,
+                )
                 .await?
                 .text;
             (code, Some(candidate.info.version))
         } else {
-            (self.load_document(&origin.location, cancel).await?.text, None)
+            (
+                self.load_document(&origin.location, None, cancel)
+                    .await?
+                    .text,
+                None,
+            )
         };
         let meta = Self::inspect_document(&code).await?;
         if meta.id != id {
@@ -886,7 +987,7 @@ impl PluginManager {
         let plugin = self.get(id).await?;
         let revision = plugin.lock().await.revision.clone();
         let snapshot: Snapshot = serde_json::from_slice(&std::fs::read(
-            self.root.join(id).join("plugin.previous.json"),
+            plugin_dir(&self.root, id).join("plugin.previous.json"),
         )?)
         .map_err(|_| PluginError::invalid("恢復檔案損壞"))?;
         self.install_code(
@@ -943,6 +1044,45 @@ mod tests {
             None,
         )
         .is_err());
+    }
+
+    #[test]
+    fn local_references_preserve_relative_names_and_the_directory_boundary() {
+        let root = tempfile::tempdir().unwrap();
+        let manifest = root.path().join("manifest.json");
+        let resolve = |entry| resolve_entry(manifest.to_str().unwrap(), entry, None);
+        assert_eq!(
+            Path::new(&resolve("sources/../A%20B.js").unwrap()),
+            root.path().join("A B.js")
+        );
+        assert_eq!(
+            resolve("https://example.org/p.js").unwrap(),
+            "https://example.org/p.js"
+        );
+        for entry in [
+            "",
+            "../one.js",
+            "file:///one.js",
+            "//example.org/share",
+            "a%2fb",
+            "x%5cy",
+            "C%3a/x",
+        ] {
+            assert!(resolve(entry).is_err(), "{entry}");
+        }
+        for name in [
+            "CON.js",
+            "aux .js",
+            "LPT¹.js",
+            "NUL",
+            "COM3",
+            "conout$.js",
+            "folder.",
+            ".. ",
+        ] {
+            assert!(!portable_file_name(name), "{name}");
+        }
+        assert!(portable_file_name("calendar 一.js"));
     }
 
     #[test]

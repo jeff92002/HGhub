@@ -1,11 +1,13 @@
 // Bound conversions while the value is still owned by the isolated JS runtime.
-use crate::{wire::Transfer, PluginError, Result};
+use crate::{
+    wire::{Transfer, MAX_TRANSFER_NODES},
+    PluginError, Result,
+};
 use rquickjs::{Atom, TypedArray};
 use rquickjs::{Object, Value as JsValue};
 use std::collections::BTreeMap;
 
 const RESULT_BYTES: usize = 8 * 1024 * 1024;
-const RESULT_NODES: usize = 131_072;
 const ERROR_BYTES: usize = 16 * 1024;
 
 struct Budget {
@@ -120,19 +122,33 @@ impl Budget {
     }
 }
 
-pub(super) fn decode(ok: bool, raw: JsValue<'_>) -> Result<Transfer> {
+fn read(raw: JsValue<'_>, bytes: usize, nodes: usize) -> Result<(Transfer, usize)> {
     let plain = Object::new(raw.ctx().clone())
         .map_err(|_| invalid())?
         .get_prototype()
         .ok_or_else(invalid)?;
-    let mut budget = Budget {
-        bytes: if ok { RESULT_BYTES } else { ERROR_BYTES },
-        nodes: if ok { RESULT_NODES } else { 2048 },
-    };
+    let mut budget = Budget { bytes, nodes };
     let value = budget.read(raw, &plain, 0)?;
+    // Sparse JSON values still occupy native slots in a retained operation.
+    let retained = bytes - budget.bytes + (nodes - budget.nodes) * std::mem::size_of::<Transfer>();
+    Ok((value, retained))
+}
+
+pub(super) fn arguments(raw: JsValue<'_>) -> Result<(Transfer, usize)> {
+    read(raw, RESULT_BYTES, MAX_TRANSFER_NODES).map_err(|error| {
+        if error.code == "INTERNAL" {
+            PluginError::invalid("宿主橋接參數無效")
+        } else {
+            error
+        }
+    })
+}
+
+pub(super) fn decode(ok: bool, raw: JsValue<'_>) -> Result<Transfer> {
     if ok {
-        return Ok(value);
+        return read(raw, RESULT_BYTES, MAX_TRANSFER_NODES).map(|(value, _)| value);
     }
+    let (value, _) = read(raw, ERROR_BYTES, 2048)?;
     let mut error: PluginError = serde_json::from_value(value.json())
         .unwrap_or_else(|_| PluginError::internal("插件執行失敗"));
     error.plugin_id = None;

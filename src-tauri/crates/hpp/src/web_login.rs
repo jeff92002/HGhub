@@ -71,11 +71,15 @@ impl LoginRequest {
                 "網頁登入需要有效的 HTTPS 地址、完成條件和超時",
             ));
         }
-        if let Some(raw) = &request.done_when.url_prefix {
-            if net.target(raw)?.origin() != start.origin() {
+        if let Some(raw) = &mut request.done_when.url_prefix {
+            let prefix = net.target(raw)?;
+            if prefix.origin() != start.origin() {
                 return Err(PluginError::invalid("完成地址須與起始頁同源"));
             }
+            *raw = prefix.into();
         }
+        // Both native adapters must open and compare the same URL that passed validation.
+        request.url = start.into();
         Ok(request)
     }
     pub fn matches_page(&self, page: &Url) -> bool {

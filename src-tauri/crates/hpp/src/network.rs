@@ -11,6 +11,7 @@ use reqwest::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     path::PathBuf,
@@ -125,12 +126,19 @@ pub struct Network {
     hosts: Mutex<HashMap<String, Weak<tokio::sync::Semaphore>>>,
     inflight: Mutex<HashMap<String, Arc<api::Flight>>>,
     rate: Mutex<(f64, Instant)>,
-    cache: Mutex<HashMap<String, CachedResponse>>,
+    cache: Mutex<HashMap<[u8; 32], CachedResponse>>,
     clients: tokio::sync::Mutex<HashMap<String, (Instant, reqwest::Client)>>,
     pub cooldown: Arc<Mutex<HashMap<String, Instant>>>,
 }
 #[derive(Clone)]
 struct RedactedSetCookie;
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct NetworkCachePolicy {
+    domain_generation: u64,
+    proxy_generation: u64,
+    strict: bool,
+}
 
 struct CachedResponse {
     value: Transfer,
@@ -224,6 +232,13 @@ impl Network {
     pub fn strict(&self) -> bool {
         self.strict_override
             .unwrap_or_else(network_policy::strict_security)
+    }
+    pub(crate) fn cache_policy(&self) -> NetworkCachePolicy {
+        NetworkCachePolicy {
+            domain_generation: self.guard.generation(),
+            proxy_generation: crate::proxy::generation(),
+            strict: self.strict(),
+        }
     }
     pub(crate) fn account_epoch(&self) -> u64 {
         self.account_epoch.load(Ordering::Acquire)
@@ -693,27 +708,36 @@ impl Network {
             .as_f64()
             .unwrap_or(0.0)
             .clamp(0.0, 604800.0);
-        let mut key = v.clone();
-        if let Some(o) = key.as_object_mut() {
-            for k in ["cache", "retry", "timeoutMs"] {
-                o.remove(k);
+        let initial_policy = self.cache_policy();
+        let cache_key = if eligible {
+            let mut request = v.clone();
+            let fields = request
+                .as_object_mut()
+                .ok_or_else(|| PluginError::invalid("無效 HTTP 請求"))?;
+            for field in ["cache", "retry", "timeoutMs", "headers"] {
+                fields.remove(field);
             }
-            o.insert(
-                "headers".into(),
-                json!(effective
-                    .iter()
-                    .map(|(k, v)| (k.as_str(), v.to_str().unwrap_or("")))
-                    .collect::<std::collections::BTreeMap<_, _>>()),
-            );
-        }
-        let key = format!("{}:{}:{}", self.guard.generation(), crate::proxy::generation(), key);
+            // Hash the effective header bytes and all request options without retaining
+            // variable-length plugin data as uncharged cache keys.
+            let header_bytes = effective
+                .iter()
+                .map(|(k, v)| (k.as_str(), v.as_bytes()))
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let mut digest = Sha256::new();
+            serde_json::to_writer(&mut digest, &(initial_policy, request, header_bytes))
+                .map_err(|_| PluginError::invalid("無法建立 HTTP 快取鍵"))?;
+            Some(<[u8; 32]>::from(digest.finalize()))
+        } else {
+            None
+        };
         let mut old = None;
-        if eligible {
+        if let Some(key) = cache_key {
             if let Some(entry) = self.cache.lock().unwrap().get(&key) {
-                if entry.expires > Instant::now() {
+                let now = Instant::now();
+                if entry.expires > now {
                     return Ok(cached(entry.value.clone()));
                 }
-                if Instant::now().duration_since(entry.expires).as_secs_f64() <= stale {
+                if now.duration_since(entry.expires).as_secs_f64() <= stale {
                     old = Some(entry.value.clone());
                 }
             }
@@ -754,53 +778,35 @@ impl Network {
                     continue;
                 }
             }
-            if failed {
+            if failed && initial_policy == self.cache_policy() {
                 if let Some(value) = old {
                     return Ok(cached(value));
                 }
             }
-            if eligible {
-                if let Ok((value, false)) = &result {
-                    let response = value.json();
-                    let control = response["headers"]["cache-control"]
-                        .as_str()
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    if response["ok"] == true
-                        && response["setCookies"].as_array().is_some_and(Vec::is_empty)
-                        && !response["headers"]["vary"]
-                            .as_str()
-                            .unwrap_or("")
-                            .split(',')
-                            .any(|s| s.trim() == "*")
-                        && !control.split(',').any(|s| s.trim() == "no-store")
-                    {
-                        let bytes = serde_json::to_vec(value)
-                            .map(|v| v.len())
-                            .unwrap_or(usize::MAX);
-                        if bytes <= 8 * 1024 * 1024 && ttl > 0.0 {
-                            let mut cache = self.cache.lock().unwrap();
-                            cache.remove(&key);
-                            while !cache.is_empty()
-                                && cache.values().map(|e| e.bytes).sum::<usize>() + bytes
-                                    > 8 * 1024 * 1024
-                            {
-                                let oldest = cache
-                                    .iter()
-                                    .min_by_key(|(_, e)| e.expires)
-                                    .map(|(k, _)| k.clone())
-                                    .unwrap();
-                                cache.remove(&oldest);
-                            }
-                            cache.insert(
-                                key,
-                                CachedResponse {
-                                    value: value.clone(),
-                                    expires: Instant::now() + Duration::from_secs_f64(ttl),
-                                    bytes,
-                                },
-                            );
+            if let (Some(key), Ok((value, cacheable))) = (cache_key, &result) {
+                if !cacheable && matches!(value.field("ok"), Some(Transfer::Bool(true))) {
+                    // An origin may revoke storage on a fresh successful response.
+                    self.cache.lock().unwrap().remove(&key);
+                } else if *cacheable && ttl > 0.0 {
+                    let bytes = serde_json::to_vec(value)
+                        .map_or(usize::MAX, |v| v.len().saturating_add(key.len()));
+                    if bytes <= 8 * 1024 * 1024 {
+                        let mut cache = self.cache.lock().unwrap();
+                        cache.remove(&key);
+                        while cache.values().map(|e| e.bytes).sum::<usize>() + bytes
+                            > 8 * 1024 * 1024
+                        {
+                            let oldest = *cache.iter().min_by_key(|(_, e)| e.expires).unwrap().0;
+                            cache.remove(&oldest);
                         }
+                        cache.insert(
+                            key,
+                            CachedResponse {
+                                value: value.clone(),
+                                bytes,
+                                expires: Instant::now() + Duration::from_secs_f64(ttl),
+                            },
+                        );
                     }
                 }
             }
@@ -882,7 +888,7 @@ impl Network {
                 .as_u64()
                 .unwrap_or(2 * 1024 * 1024)
                 .clamp(1, 8 * 1024 * 1024) as usize;
-            let resp = self
+            let (resp, cacheable) = self
                 .buffered(
                     u,
                     method,
@@ -943,7 +949,7 @@ impl Network {
                 m.insert("data".into(), data);
             }
             result.validate(8 * 1024 * 1024)?;
-            Ok((result, resp.redacted))
+            Ok((result, cacheable))
         };
         tokio::select! {_=cancel.cancelled()=>Err(PluginError::cancelled()),v=tokio::time::timeout(timeout,work)=>v.unwrap_or_else(|_|Err(PluginError::timeout()))}
     }

@@ -83,12 +83,49 @@ pub struct PluginManager {
     pub sessions: crate::media::MediaSessions,
     pub library: crate::library::Library,
 }
+// Plugin IDs can legally match a host data filename. Keep just those legacy
+// collisions in a namespace which plugin IDs (no leading dot) cannot select.
+const HOST_DATA_FILES: [&str; 4] = [
+    "index.json",
+    "library.json",
+    "updates.json",
+    "resolver-preferences.json",
+];
+
+fn plugin_dir(root: &std::path::Path, id: &str) -> PathBuf {
+    if HOST_DATA_FILES.contains(&id) {
+        root.join(format!(".plugin-{id}"))
+    } else {
+        root.join(id)
+    }
+}
+
 impl PluginManager {
     pub fn open(root: PathBuf) -> Result<Self> {
         Self::with_mode(root, None)
     }
     pub fn with_mode(root: PathBuf, strict: Option<bool>) -> Result<Self> {
         crate::store::private_dir(&root)?;
+        // Only a recognised legacy plugin folder may be moved into its new slot.
+        for name in HOST_DATA_FILES {
+            let old = root.join(name);
+            if old
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_dir() && !crate::store::is_link(&m))
+                && old
+                    .join("plugin.js")
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_file() && !crate::store::is_link(&m))
+            {
+                let new = plugin_dir(&root, name);
+                match new.symlink_metadata() {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e.into()),
+                    Ok(_) => return Err(PluginError::internal("插件資料目錄衝突，已保留兩份資料")),
+                }
+                std::fs::rename(old, new)?;
+            }
+        }
         #[cfg(unix)]
         crate::store::migrate_private_files(&root)?;
         let domain_guard = Arc::new(crate::domain_guard::DomainGuard::open(&root.join(".domain-rules.json"))?);
@@ -117,9 +154,10 @@ impl PluginManager {
         }
         for mut entry in index {
             let indexed = Meta::parse(serde_json::to_value(&entry.meta).unwrap())?;
-            let recovered = std::fs::read_to_string(root.join(&indexed.id).join("plugin.js"))
-                .map_err(PluginError::from)
-                .and_then(|code| runtime::inspect(&code));
+            let recovered =
+                std::fs::read_to_string(plugin_dir(&root, &indexed.id).join("plugin.js"))
+                    .map_err(PluginError::from)
+                    .and_then(|code| runtime::inspect(&code));
             let mut error = None;
             match recovered {
                 Ok(meta) if meta == indexed => {}
@@ -129,8 +167,14 @@ impl PluginManager {
                 }
                 Err(e) => error = Some(e),
             }
-            let mut installed =
-                Self::installed(root.join(&indexed.id), entry, strict, cooldown.clone(), domain_guard.clone(), Arc::default())?;
+            let mut installed = Self::installed(
+                plugin_dir(&root, &indexed.id),
+                entry,
+                strict,
+                cooldown.clone(),
+                domain_guard.clone(),
+                Arc::default(),
+            )?;
             installed.error = error;
             plugins.insert(indexed.id, Arc::new(tokio::sync::Mutex::new(installed)));
         }
@@ -337,7 +381,8 @@ impl PluginManager {
         if let Some(w) = p.worker.take() {
             w.stop();
         }
-        let source = std::fs::read_to_string(self.root.join(&p.entry.meta.id).join("plugin.js"))?;
+        let source =
+            std::fs::read_to_string(plugin_dir(&self.root, &p.entry.meta.id).join("plugin.js"))?;
         let spawn = |endpoint: Value| {
             Worker::spawn(
                 source.clone(),
@@ -438,9 +483,7 @@ impl PluginManager {
                 }
             }
             let mut info = Self::info(&p);
-            info.can_restore = self
-                .root
-                .join(&p.entry.meta.id)
+            info.can_restore = plugin_dir(&self.root, &p.entry.meta.id)
                 .join("plugin.previous.json")
                 .exists();
             out.push(info);
@@ -545,7 +588,9 @@ impl PluginManager {
             }
             if !restoring && p.entry.usable {
                 previous = Some(distribution::Snapshot {
-                    code: std::fs::read_to_string(self.root.join(&meta.id).join("plugin.js"))?,
+                    code: std::fs::read_to_string(
+                        plugin_dir(&self.root, &meta.id).join("plugin.js"),
+                    )?,
                     entry: p.entry.clone(),
                 });
             }
@@ -554,7 +599,7 @@ impl PluginManager {
         }
         if restoring {
             let snapshot: distribution::Snapshot = serde_json::from_slice(&std::fs::read(
-                self.root.join(&meta.id).join("plugin.previous.json"),
+                plugin_dir(&self.root, &meta.id).join("plugin.previous.json"),
             )?)
             .map_err(|_| PluginError::invalid("恢復檔案損壞"))?;
             let current = settings;
@@ -575,7 +620,7 @@ impl PluginManager {
         if replaces_generation {
             self.updater.revoke(&meta.id)?;
         }
-        let dir = self.root.join(&meta.id);
+        let dir = plugin_dir(&self.root, &meta.id);
         crate::store::private_dir(&dir)?;
         let file = dir.join("plugin.js");
         if let Some(previous) = previous {
@@ -688,7 +733,7 @@ impl PluginManager {
     pub async fn remove(&self, id: &str) -> Result<()> {
         let _mutation = self.mutation.lock().await;
         let p = self.get(id).await?;
-        let target = self.root.join(id).canonicalize()?;
+        let target = plugin_dir(&self.root, id).canonicalize()?;
         if target.parent() != Some(self.root.canonicalize()?.as_path()) {
             return Err(PluginError::invalid("插件目錄越界"));
         }

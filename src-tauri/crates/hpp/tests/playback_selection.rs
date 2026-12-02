@@ -2,6 +2,17 @@ use hghub_hpp::{ipc, model, PluginManager};
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+#[test]
+fn streaming_handoffs_normalize_the_displayed_and_opened_host() {
+    for scheme in ["rtsp", "rtmp"] {
+        let url = format!("{scheme}://BÜCHER.Example:8554/live?channel=2");
+        let parsed = model::external_url(&url).unwrap();
+        assert_eq!(parsed.host.as_deref(), Some("xn--bcher-kva.example"));
+        assert_eq!(parsed.canonical, format!("{scheme}://xn--bcher-kva.example:8554/live?channel=2"));
+        assert!(model::external_url(&format!("{scheme}:live")).is_err());
+    }
+}
+
 #[tokio::test]
 async fn external_streams_require_confirmation_without_creating_media_sessions() {
     let dir = tempfile::tempdir().unwrap();

@@ -247,6 +247,29 @@ resolvePlayback({{mediaId}}){{return {{streams:[{{url:'{base}/'+(mediaId==='hls'
                 "HLS manifest and starting segments must hit the warm cache"
             );
         }
+        let before_block = seen.lock().unwrap().len();
+        hghub_hpp::ipc::dispatch(
+            &manager,
+            "domains.set".into(),
+            json!({"whitelistOnly":false,"blacklist":["127.0.0.1"],"whitelist":[]}),
+        )
+        .await
+        .unwrap();
+        let blocked = client
+            .get(&media.url)
+            .header("range", "bytes=0-127")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(blocked.status(), 502);
+        assert_eq!(seen.lock().unwrap().len(), before_block);
+        hghub_hpp::ipc::dispatch(
+            &manager,
+            "domains.set".into(),
+            json!({"whitelistOnly":false,"blacklist":[],"whitelist":[]}),
+        )
+        .await
+        .unwrap();
         manager.sessions.release(&media.session_id);
         assert_eq!(client.get(&media.url).send().await.unwrap().status(), 404);
     }

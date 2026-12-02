@@ -14,7 +14,7 @@ struct Entry {
     start: u64,
     total: u64,
     at: Instant,
-    policy: (u64, bool, u64, u64),
+    policy: (network::NetworkCachePolicy, u64, u64),
     request_range: Option<String>,
 }
 #[derive(Default)]
@@ -64,14 +64,16 @@ fn validator(headers: &HeaderMap) -> Option<&axum::http::HeaderValue> {
         .or_else(|| headers.get("last-modified"))
 }
 
-fn cache_policy(session: &Session, resource: &Resource) -> Result<(u64, bool, u64, u64)> {
+fn cache_policy(
+    session: &Session,
+    resource: &Resource,
+) -> Result<(network::NetworkCachePolicy, u64, u64)> {
     let (network, _, account_epoch) = &session.providers[&resource.provider];
     if network.account_epoch() != *account_epoch {
         return Err(PluginError::cancelled());
     }
     Ok((
-        crate::proxy::generation(),
-        network.strict(),
+        network.cache_policy(),
         *account_epoch,
         network.cookie_generation(),
     ))

@@ -1,4 +1,4 @@
-import { openRecommendations, selectCategorySource, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
+import { playerPanel, chooseEpisode, leavePlayer } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,13 +9,14 @@ export async function testPluginSocial({ page, dispatch, root, base, output, rep
   assert((await dispatch({ action: "library.put", params: { pluginId: "fixture.social", item: { id: "social:media", title: "虛構互動作品" }, favorite: true } })).ok);
   const events = async () => {
     const response = await dispatch({ action: "call", params: { id: "fixture.social", method: "ui.submit", args: { actionId: "events", values: {} }, requestId: crypto.randomUUID() } });
-    assert(response.ok); return JSON.parse(response.value.message);
+    assert(response.ok, JSON.stringify(response.error)); return JSON.parse(response.value.message);
   };
+  const detail = page.getByRole("dialog", { name: "作品詳情", exact: true });
   const openDetail = async () => {
     await rail.getByRole("button", { name: "我的", exact: true }).click();
     await page.getByRole("navigation", {name:"片庫分欄"}).getByRole("button", {name:/^收藏/}).click();
     await page.locator(".hpp-local-entry").filter({ has: page.getByRole("heading", { name: "虛構互動作品", exact: true }) }).getByRole("button", { name: "查看作品", exact: true }).click();
-    await page.getByRole("heading", { name: "虛構互動作品", exact: true }).first().waitFor();
+    await detail.getByRole("heading", { name: "虛構互動作品", exact: true }).waitFor();
   };
   await page.reload(); await openDetail();
   // The state machine is checked with a monotonic fake clock, without a 30-second sleep.
@@ -37,7 +38,7 @@ export async function testPluginSocial({ page, dispatch, root, base, output, rep
   await page.waitForTimeout(300);
   assert.equal(await page.getByRole("button", { name: "前往插件登入", exact: true }).count(), 0);
   assert(!(await events()).some(e => e.method === "progress.report"), "progress is private by default");
-  await page.getByRole("button", {name:"返回",exact:true}).first().click();
+  await leavePlayer(page);
   await rail.getByRole("button",{name:"設定",exact:true}).click();
   await page.getByRole("button",{name:"向 虛構評論影院 回報觀看進度",exact:true}).click();
   await page.reload(); await openDetail();
@@ -59,12 +60,15 @@ export async function testPluginSocial({ page, dispatch, root, base, output, rep
   await page.getByRole("button", { name: "登入互動帳戶", exact: true }).click();
   await page.getByText("互動觀眾", { exact: true }).waitFor();
   await page.getByRole("button", { name: "返回", exact: true }).click();
-  await playerPanel(page, '詳情'); await page.locator('.legacy-panel-body').getByRole('button', { name: '雲端點贊', exact: true }).click();
-  await page.getByRole("button", { name: "取消雲端點贊", exact: true }).waitFor();
-  await page.getByRole("button", { name: "雲端收藏", exact: true }).click();
-  await page.getByRole("button", { name: "取消雲端收藏", exact: true }).waitFor();
-  await page.getByRole("button", { name: "關注作者 · 虛構作者", exact: true }).click();
-  await page.getByRole("button", { name: "取消關注作者 · 虛構作者", exact: true }).waitFor();
+  await playerPanel(page, "詳情");
+  await detail.getByText("更多作品資訊", { exact: true }).click();
+  await detail.getByRole("button", { name: "雲端點贊", exact: true }).click();
+  await detail.getByRole("button", { name: "取消雲端點贊", exact: true }).waitFor();
+  await detail.getByRole("button", { name: "雲端收藏", exact: true }).click();
+  await detail.getByRole("button", { name: "取消雲端收藏", exact: true }).waitFor();
+  await detail.getByRole("button", { name: "關注作者 · 虛構作者", exact: true }).click();
+  await detail.getByRole("button", { name: "取消關注作者 · 虛構作者", exact: true }).waitFor();
+  await detail.getByRole("button", { name: "關閉詳情", exact: true }).click();
   await playerPanel(page, '評論');
   await page.getByRole("button", { name: "更多評論", exact: true }).click();
   await page.getByText("分頁評論二", { exact: true }).waitFor();
@@ -110,7 +114,7 @@ export async function testPluginSocial({ page, dispatch, root, base, output, rep
   assert(allEvents.some(e => e.method === "interact.like" && e.args.target.mediaId === "social:media" && e.args.on));
   assert(allEvents.some(e => e.method === "interact.follow" && e.args.authorId === "creator:opaque"));
   assert(allEvents.some(e => e.method === "progress.report" && e.args.event === "end" && e.args.episodeId === "ep:two"));
-  await page.getByRole("button", { name: "返回", exact: true }).click();
+  await leavePlayer(page);
   await page.getByRole("button", { name: "來自片源", exact: true }).click();
   const account = page.locator("section.hpp-account").filter({ has: page.getByRole("heading", { name: "虛構評論影院", exact: true }) });
   await account.getByRole("button", { name: "雲端收藏", exact: true }).click();
@@ -126,11 +130,12 @@ export async function testPluginSocial({ page, dispatch, root, base, output, rep
   assert(libraryEvents.some(e => e.method === "library.listMedia" && e.args.folderId === "folder:opaque"));
   assert(libraryEvents.some(e => e.method === "interact.follow" && e.args.authorId === "creator:opaque" && e.args.on === false));
   await openDetail();
+  await detail.getByRole("button", { name: "互動第一集", exact: true }).click();
   await playerPanel(page, '評論');
   await page.getByLabel("評論內容", { exact: true }).fill("取消中的評論");
   await page.getByRole("button", { name: "發送評論", exact: true }).click();
   await page.getByRole("button", { name: "正在發送…", exact: true }).waitFor();
-  await page.getByRole("button", { name: "返回", exact: true }).click();
+  await leavePlayer(page);
   await page.waitForTimeout(1800);
   assert(!(await events()).some(e => e.method === "comments.send" && e.args.text === "取消中的評論"));
   report.passed.push("Comments/replies use opaque targets, page independently, render text literally, preserve failed drafts, insert returned comments or reload on void, hide unsupported episode actions; cloud interactions and folders/following stay provider-scoped");

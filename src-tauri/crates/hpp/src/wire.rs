@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
+pub(crate) const MAX_TRANSFER_NODES: usize = 131_072;
+
 /// All values are tagged, so ordinary plugin objects cannot collide with binary markers.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "t", content = "v", rename_all = "lowercase")]

@@ -205,13 +205,9 @@ impl Engine {
                     "__hppSync",
                     Function::new(
                         ctx.clone(),
-                        move |op: String, raw: String, scope: String| -> String {
-                            let result = serde_json::from_str::<Transfer>(&raw)
-                                .map_err(|_| PluginError::invalid("宿主橋接參數無效"))
-                                .and_then(|p| {
-                                    p.validate(8 * 1024 * 1024)?;
-                                    n.borrow_mut().sync(&op, p, &scope)
-                                });
+                        move |op: String, raw: JsValue, scope: String| -> String {
+                            let result = result::arguments(raw)
+                                .and_then(|(params, _)| n.borrow_mut().sync(&op, params, &scope));
                             response(result)
                         },
                     )?,
@@ -222,45 +218,18 @@ impl Engine {
                     "__hppSend",
                     Function::new(
                         ctx.clone(),
-                        move |id: String,
-                              scope: String,
-                              op: String,
-                              raw: String|
-                              -> String {
+                        move |id: String, scope: String, op: String, raw: JsValue| -> String {
                             let result = (|| {
-                                let bytes = id
-                                    .len()
-                                    .checked_add(scope.len())
-                                    .and_then(|size| size.checked_add(op.len()))
-                                    .and_then(|size| size.checked_add(raw.len()))
-                                    .ok_or_else(|| {
-                                        PluginError::new(
-                                            "RATE_LIMITED",
-                                            "宿主操作資料已達上限",
-                                        )
-                                    })?;
+                                let (params, retained) = result::arguments(raw)?;
+                                let bytes = id.len() + scope.len() + op.len() + retained;
                                 host_budget.borrow_mut().reserve(&id, &scope, bytes)?;
-                                let params = serde_json::from_str::<Transfer>(&raw)
-                                    .map_err(|_| PluginError::invalid("無效宿主參數"))
-                                    .and_then(|params| {
-                                        params.validate(8 * 1024 * 1024)?;
-                                        Ok(params)
-                                    });
-                                match params {
-                                    Ok(params) => {
-                                        q.borrow_mut().push(HostMessage::Request {
-                                            id,
-                                            scope,
-                                            op,
-                                            params,
-                                        });
-                                        Ok(())
-                                    }
-                                    Err(error) => {
-                                        host_budget.borrow_mut().release(&id);
-                                        Err(error)
-                                    }
-                                }
+                                q.borrow_mut().push(HostMessage::Request {
+                                    id,
+                                    scope,
+                                    op,
+                                    params,
+                                });
+                                Ok(())
                             })();
                             match result {
                                 Ok(()) => String::new(),
@@ -373,11 +342,14 @@ impl Engine {
                 .map_err(|e| self.error(e))?;
             self.wait_initialization::<()>(promise, deadline)?;
             *self.slice.borrow_mut() = Instant::now();
-            let raw = self
+            let meta = self
                 .context
-                .with(|ctx| -> rquickjs::Result<Value> {
+                .with(|ctx| -> rquickjs::Result<Result<Meta>> {
                     let ns = namespace.restore(&ctx)?;
-                    let keys = ns.keys::<String>().collect::<rquickjs::Result<Vec<_>>>()?;
+                    let keys = ns
+                        .keys::<String>()
+                        .take(3)
+                        .collect::<rquickjs::Result<Vec<_>>>()?;
                     if keys.len() != 2
                         || !keys.iter().any(|k| k == "meta")
                         || !keys.iter().any(|k| k == "default")
@@ -390,15 +362,12 @@ impl Engine {
                     }
                     let factory: Function = ns.get("default")?;
                     let meta: JsValue = ns.get("meta")?;
-                    let raw = ctx
-                        .json_stringify(meta)?
-                        .ok_or(rquickjs::Error::Unknown)?
-                        .to_string()?;
+                    let meta = result::arguments(meta)
+                        .and_then(|(value, _)| Meta::parse(value.json()));
                     *self.factory.borrow_mut() = Some(Persistent::save(&ctx, factory));
-                    Ok(serde_json::from_str(&raw).unwrap_or(Value::Null))
+                    Ok(meta)
                 })
-                .map_err(|e| self.error(e))?;
-            let meta = Meta::parse(raw)?;
+                .map_err(|e| self.error(e))??;
             if Instant::now() >= deadline {
                 return Err(PluginError::timeout());
             }
@@ -556,11 +525,18 @@ impl Drop for Engine {
     }
 }
 fn response(r: Result<Transfer>) -> String {
-    match r {
-        Ok(value) => json!({"ok":true,"value":value}),
-        Err(error) => json!({"ok":false,"error":error}),
+    #[derive(serde::Serialize)]
+    #[serde(untagged)]
+    enum Reply {
+        Success { ok: bool, value: Transfer },
+        Failure { ok: bool, error: PluginError },
     }
-    .to_string()
+    let reply = match r {
+        Ok(value) => Reply::Success { ok: true, value },
+        Err(error) => Reply::Failure { ok: false, error },
+    };
+    // Serialize bytes straight into the output buffer, without a JSON Value for each byte.
+    serde_json::to_string(&reply).expect("host responses contain serializable values")
 }
 
 pub fn inspect(source: &str) -> Result<Meta> {

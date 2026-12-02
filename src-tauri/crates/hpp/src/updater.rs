@@ -107,7 +107,7 @@ impl Updater {
         self.data.lock().unwrap().policy.clone()
     }
     fn queue_path(&self, id: &str) -> Result<PathBuf> {
-        Meta::parse(json!({"id":id,"name":id,"version":"0.0.1","protocol":1}))?;
+        Meta::parse(json!({"id":id,"name":"更新","version":"0.0.1","protocol":1}))?;
         Ok(self.root.join(".updates").join(format!("{id}.json")))
     }
     pub(super) fn revoke(&self, id: &str) -> Result<()> {
@@ -271,7 +271,7 @@ impl PluginManager {
                 instance: self.updater.instance.clone(),
                 generation: plugin.entry.generation.clone(),
                 base_hash: hash(&std::fs::read(
-                    self.root.join(&candidate.info.id).join("plugin.js"),
+                    plugin_dir(&self.root, &candidate.info.id).join("plugin.js"),
                 )?),
             };
             atomic_write(
@@ -389,7 +389,9 @@ impl PluginManager {
                     || queued.candidate.info.version != item.version
                     || queued.generation != generation
                     || queued.base_hash
-                        != hash(&std::fs::read(self.root.join(&item.id).join("plugin.js"))?)
+                        != hash(&std::fs::read(
+                            plugin_dir(&self.root, &item.id).join("plugin.js"),
+                        )?)
                 {
                     return Err(PluginError::invalid("插件已變化，請重新檢查更新"));
                 }

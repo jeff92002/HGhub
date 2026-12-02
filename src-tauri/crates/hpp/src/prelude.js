@@ -55,7 +55,7 @@
   function unwrap(s) { const v = parseJSON(s); if (!v.ok) throw new PluginError(v.error.code,v.error.message,v.error); return unpack(v.value); }
   function sync(op, params) {
     if (current && !scopes.has(current)) throw new PluginError("CANCELLED", "調用已經結束");
-    return unwrap(syncNative(op, stringify(pack(params)), current || ""));
+    return unwrap(syncNative(op, params, current || ""));
   }
   function scope() {
     if (factoryMode) throw new PluginError("UNSUPPORTED", "工廠執行期間不可使用異步宿主模塊");
@@ -73,21 +73,22 @@
     }
     let cleanup = () => {};
     const promise = new Promise((resolve,reject) => {
-      const raw = stringify(pack(params));
       if (signal?.aborted) { reject(new PluginError("CANCELLED", "請求已取消")); return; }
       const abort = () => {
         if (!pending.has(id)) return;
         pending.delete(id); abortNative(id);
         cleanup(); if (scopes.has(owner)) reject(new PluginError("CANCELLED", "請求已取消"));
       };
-      signal?.addEventListener("abort", abort);
+      const rejected = sendNative(id, owner, op, params);
+      if (rejected) {
+        try { unwrap(rejected); } catch (error) { reject(error); }
+        return;
+      }
       cleanup = () => signal?.removeEventListener("abort", abort);
       pending.set(id, { resolve,reject,owner,cleanup });
-      const rejected = sendNative(id, owner, op, raw);
-      if (rejected) {
-        pending.delete(id); cleanup();
-        try { unwrap(rejected); } catch (error) { reject(error); }
-      }
+      signal?.addEventListener("abort", abort);
+      // Reading plain argument properties can synchronously cancel their signal.
+      if (signal?.aborted) abort();
     });
     promiseScopes.set(promise, owner); return promise;
   }

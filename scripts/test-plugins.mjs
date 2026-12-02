@@ -1,8 +1,9 @@
-import { openRecommendations, installedTab, importTab, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
+import { openRecommendations, installedTab, importTab, leavePlayer, chooseEpisode } from "./frontend-navigation.mjs";
 // Windows integration: real Rust/QuickJS + real React + Edge media decoding.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
@@ -24,19 +25,31 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const output = join(root, "test-results", "plugins", new Date().toISOString().replace(/[:.]/g, "-"));
 await mkdir(output, { recursive: true });
 const data = await mkdtemp(join(tmpdir(), "hghub-hpp-"));
-const report = { platform: process.platform, transport: "Windows Rust QuickJS host; Edge browser; stdio replaces Tauri IPC only", passed: [], external: [] };
-let host, browser, page, vite, server;
+const report = { platform: process.platform, transport: "Rust QuickJS host and Chromium browser with stdio in place of Tauri IPC", passed: [], external: [] };
+let host, browser, page, vite, server, distributionServer;
 try {
   const pending = new Map(); let serial = 0;
   let readyResolve, readyReject;
   const ready = new Promise((resolve, reject) => { readyResolve = resolve; readyReject = reject; });
-  host = spawn(join(process.env.CARGO_TARGET_DIR || join(root, "src-tauri/crates/hpp/target"), "debug/examples", process.platform === "win32" ? "dev_host.exe" : "dev_host"), [data, "--relaxed"], { cwd: root, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  const targetDir = process.env.CARGO_TARGET_DIR || join(root, "src-tauri/crates/hpp/target");
+  const hostPath = join(targetDir, "debug/examples", process.platform === "win32" ? "dev_host.exe" : "dev_host");
+  host = spawn(hostPath, [data, "--relaxed", "--fixture-tls"], {
+    cwd: root,
+    env: { ...process.env, SSL_CERT_FILE: join(data, "fixture-cert.pem") },
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
   host.on("error", readyReject); host.stderr.on("data", chunk => process.stderr.write(chunk));
   createInterface({ input: host.stdout }).on("line", line => {
     const message = JSON.parse(line);
     if (message.ready) readyResolve(); else { const entry = pending.get(message.id); if (entry) { pending.delete(message.id); entry.resolve(message); } }
   });
-  host.on("exit", code => { for (const p of pending.values()) p.reject(new Error(`Host exited: ${code}`)); pending.clear(); });
+  host.on("exit", code => {
+    const error = new Error(`Host exited: ${code}`);
+    readyReject(error);
+    for (const call of pending.values()) call.reject(error);
+    pending.clear();
+  });
   await ready;
   const dispatch = args => new Promise((resolve, reject) => { const id = ++serial; pending.set(id, { resolve, reject }); host.stdin.write(JSON.stringify({ id, ...args }) + "\n"); });
   browser = await chromium.launch({ headless: true, executablePath: process.env.BROWSER_EXECUTABLE || (process.platform === "win32" ? "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe" : undefined), args: ["--autoplay-policy=no-user-gesture-required"] });
@@ -60,14 +73,24 @@ try {
   const initialization = clip.subarray(0, firstFragment.offset), fragment = clip.subarray(firstFragment.offset);
   const upstream = [], distributionRequests = [];
   const distributionFiles = new Map();
+  distributionServer = createHttpsServer({
+    cert: await readFile(join(data, "fixture-cert.pem")),
+    key: await readFile(join(data, "fixture-key.pem")),
+  }, (req, res) => {
+    const { pathname } = new URL(req.url, "https://127.0.0.1");
+    distributionRequests.push({ path: pathname, headers: req.headers });
+    if (pathname === "/distribution/start") {
+      res.writeHead(302, { Location: "/distribution/set/list" });
+      return res.end();
+    }
+    const content = distributionFiles.get(pathname);
+    res.writeHead(content === undefined ? 404 : 200, { "Content-Type": "application/octet-stream" });
+    res.end(content);
+  });
+  await new Promise(resolve => distributionServer.listen(0, "127.0.0.1", resolve));
+  const distributionBase = `https://127.0.0.1:${distributionServer.address().port}`;
   server = createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
-    if (url.pathname.startsWith("/distribution/")) {
-      distributionRequests.push({ path: url.pathname, headers: req.headers });
-      if (url.pathname === "/distribution/start") { res.writeHead(302, { Location: "/distribution/set/list" }); return res.end(); }
-      const content = distributionFiles.get(url.pathname);
-      res.writeHead(content === undefined ? 404 : 200, { "Content-Type": "application/octet-stream" }); return res.end(content);
-    }
     upstream.push({ url: url.pathname + url.search, range: req.headers.range, token: req.headers["x-fixture-token"] });
     if (url.pathname === "/") { res.writeHead(200); return res.end("fixture root"); }
     if (req.headers["x-fixture-token"] !== "local-fixture") { res.writeHead(403); return res.end("missing provider header"); }
@@ -103,7 +126,16 @@ try {
     const suites = {'--social':testPluginSocial,'--extra':testPluginExtraContent,'--feed':testPluginFeed,'--switch':testPluginSourceSwitch,'--resolvers':testResolverPreferences};
     for (const [flag, suite] of Object.entries(suites)) if (process.argv.includes(flag)) await suite({page,dispatch,root,base,output,report,rail:page.getByRole('navigation',{name:'主導航'})});
   } else {
-  await page.getByRole("navigation", { name: "主導航" }).getByRole("button", { name: "插件中心", exact: true }).click();
+  const rail = page.getByRole("navigation", { name: "主導航" });
+  // Start the two-provider catalog checks before installing other fixture sources.
+  const originalPreferences = await page.evaluate(() => localStorage.getItem("hpp.preferences"));
+  await testPluginBrowsing({ page, dispatch, root, base, output, report, rail });
+  await page.evaluate(saved => {
+    if (saved === null) localStorage.removeItem("hpp.preferences");
+    else localStorage.setItem("hpp.preferences", saved);
+  }, originalPreferences);
+  await page.reload();
+  await rail.getByRole("button", { name: "插件中心", exact: true }).click();
   await importTab(page);
   await page.locator("summary").filter({ hasText: "粘貼代碼導入" }).click();
   const code = (await readFile(join(root, "tests/fixtures/plugin-local.js"), "utf8")).replaceAll("__FIXTURE_BASE__", base);
@@ -123,7 +155,7 @@ try {
   await page.waitForFunction(() => document.querySelector(".legacy-search-poster img")?.naturalWidth > 0);
   await page.screenshot({ path: join(output, "library-dark.png") });
   await page.evaluate(() => document.documentElement.classList.add("theme-light")); await page.screenshot({ path: join(output, "library-light.png") }); await page.evaluate(() => document.documentElement.classList.remove("theme-light"));
-  await page.getByRole("button", { name: /合成影像/ }).click(); await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.2);
+  await page.getByRole("button", { name: /合成影像/ }).click();
   await chooseEpisode(page, '普通影片'); await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   await page.evaluate(() => { document.querySelector("video").currentTime = 3; }); await page.waitForFunction(() => document.querySelector("video")?.currentTime > 3.2);
   await page.getByLabel("源播放流", { exact: true }).selectOption("1");
@@ -180,7 +212,7 @@ try {
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   report.passed.push("An unsupported first candidate keeps the host-owned stream selector available so another candidate can be played");
   report.passed.push("Source and resolver server controls use separate IDs, resolver candidate streams play, and refresh retains both stages' selections");
-  await page.getByRole("button", { name: "返回", exact: true }).click();
+  await leavePlayer(page);
   assert((await dispatch({ action:"remove", params:{id:"fixture.selection-resolver"} })).ok);
   await page.evaluate(() => window.dispatchEvent(new Event("hpp.changed")));
   await page.getByRole("textbox", { name: "搜尋所有插件" }).fill("fail"); await page.locator(".hpp-search").getByRole("button", { name: "搜尋", exact: true }).click(); await page.getByRole("alert").filter({ hasText: "虛構源暫時不可用" }).waitFor();
@@ -200,7 +232,6 @@ try {
   report.passed.push("Authoring mock preserves binary value semantics, TTL and host-instance isolation");
   report.passed.push("Playback refresh, readable plugin errors, disable/re-enable and reload persistence");
   // Exercise the production navigation and the new host-owned library.
-  const rail = page.getByRole("navigation", { name: "主導航" });
   assert.equal(await rail.getByRole("button", { name: "排行榜", exact: true }).count(), 0);
   assert.equal(await rail.getByRole("button", { name: "登入 HGhub", exact: true }).count(), 0);
   await openRecommendations(page,"本地虛構影院");
@@ -213,24 +244,24 @@ try {
   await page.getByRole("heading", { name: "虛構推薦本地虛構影院" }).waitFor();
   report.passed.push("Home more opens a separate section list, returns to home, and endpoint probe/refresh are user-triggered");
   await page.getByRole("button", { name: /合成影像/ }).click();
-  await chooseEpisode(page, '普通影片');
-  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0.5);
-  await page.getByRole("button", { name: "本地收藏", exact: true }).click();
+  const details = page.getByRole("dialog", { name: "作品詳情" });
+  await details.getByRole("button", { name: "本地收藏", exact: true }).click();
   await page.getByRole("button", { name: "取消本地收藏", exact: true }).waitFor();
-  await playerPanel(page, "詳情"); await page.getByRole("button", { name: "追更", exact: true }).click();
+  await details.getByRole("button", { name: "追更這部作品", exact: true }).click();
   await chooseEpisode(page, '普通影片');
   await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   await page.evaluate(() => { const video = document.querySelector("video"); video.currentTime = 2; video.pause(); });
   await page.waitForFunction(() => document.querySelector("video")?.paused);
-  await rail.getByRole("button", { name: "我的", exact: true }).click();
-  await page.getByRole("heading", { name: "重命名虛構影院", exact: true }).waitFor();
-  await page.getByRole("button", { name: "歷史", exact: true }).click();
+  await leavePlayer(page);
+  await rail.locator(".win-account").click();
+  await page.getByRole("navigation", { name: "片庫分欄" }).getByRole("button", { name: /^歷史/ }).click();
   await page.getByRole("button", { name: "繼續觀看", exact: true }).click();
   await chooseEpisode(page, '普通影片');
   await page.waitForFunction(() => document.querySelector("video")?.currentTime >= 2);
   const libraryData = JSON.parse(await readFile(join(data, "library.json"), "utf8"));
   assert(Object.values(libraryData.progress).some(p => p.pluginId === "fixture.local" && p.playlistId === "main" && p.episodeId === "progressive" && p.positionSec >= 2));
   assert(Object.values(libraryData.entries).some(e => e.favorite && e.tracking));
+  await leavePlayer(page);
   await rail.getByRole("button", { name: "分類", exact: true }).click();
   await page.getByRole("button", { name: /分類中的虛構短劇/ }).waitFor();
   await page.locator('.hg-options summary').first().click();
@@ -392,7 +423,7 @@ try {
   await account.getByRole("button",{name:/雲端虛構收藏/}).waitFor();
   await account.getByRole("button",{name:"本頁導入到本地片庫",exact:true}).click();
   await account.getByRole("status").filter({hasText:"本頁條目已導入本地收藏"}).waitFor();
-  await page.getByRole("button", { name: "收藏", exact: true }).click();
+  await page.getByRole("navigation", { name: "片庫分欄" }).getByRole("button", { name: /^收藏/ }).click();
   await page.locator(".hpp-local-library").getByRole("heading",{name:"雲端虛構收藏",exact:true}).waitFor();
   assert((await dispatch({action:"library.put",params:{pluginId:"fixture.forms",item:{id:"cloud-one",title:"雲端虛構收藏"},tracking:true}})).ok);
   await page.reload();
@@ -408,14 +439,13 @@ try {
   await dispatch({action:"remove",params:{id:"fixture.forms"}});
   await page.reload();
   await rail.getByRole("button",{name:"我的",exact:true}).click();
-  const unavailable=page.locator(".hpp-local-entry").filter({has:page.getByRole("heading",{name:"雲端虛構收藏",exact:true})});
+  const unavailable=page.locator(".hpp-local-library .hpp-local-entry").filter({has:page.getByRole("heading",{name:"雲端虛構收藏",exact:true})});
   await unavailable.getByText(/來源不可用/).waitFor();assert(await unavailable.getByRole("button",{name:"查看作品",exact:true}).isDisabled());
   report.passed.push("My page provider account, cloud-list import into local favorites, batched tracking updates, unsolicited update IDs ignored and removed-provider favorites retained as unavailable");
   await testPluginSocial({ page, dispatch, root, base, output, report, rail });
   await testPluginExtraContent({ page, dispatch, root, base, output, report, rail });
   await testPluginFeed({ page, dispatch, root, base, output, report, rail });
   await testPluginSourceSwitch({ page, dispatch, root, base, output, report, rail });
-  await testPluginBrowsing({ page, dispatch, root, base, output, report, rail });
   await testResolverPreferences({ page, dispatch, root, base, output, report, rail });
   // Distribution UI uses real host downloads, including extensionless redirected lists.
   const distributionCode = (version, broken = false) => `export const meta={id:"fixture.distributed",name:"分發虛構影院",version:"${version}",protocol:1};export default () => ${broken ? '{throw new Error("測試初始化失敗")}' : '({media:{getDetail(){return {id:"one",title:"分發測試",playlists:[{id:"main",episodes:[]}]};},resolvePlayback(){return {streams:[{url:"https://media.example/fixture.mp4",format:"progressive"}]};}}})'};`;
@@ -443,16 +473,26 @@ try {
     {id:"fixture.unselected",name:"不下載條目",version,url:"missing"}
   ] });
   distributionFiles.set("/distribution/set/list", remoteList("1.0.0")); distributionFiles.set("/distribution/set/source", distributionCode("1.0.0"));
-  await page.getByRole("textbox", { name: "插件或列表地址", exact: true }).fill(`${base}/distribution/start`);
-  await page.getByRole("button", { name: "讀取列表或插件", exact: true }).click();
+  const address = page.getByRole("textbox", { name: "插件或列表地址", exact: true });
+  const readAddress = page.getByRole("button", { name: "讀取列表或插件", exact: true });
+  await address.fill(`${base}/distribution/start`);
+  await readAddress.click();
+  await page.getByLabel("插件導入預覽").getByText("遠程插件分發地址必須使用 HTTPS", { exact: true }).waitFor();
+  assert(!upstream.some(request => request.url.startsWith("/distribution/")));
+  await address.fill(`${distributionBase}/distribution/start`);
+  await readAddress.click();
   await page.getByRole("heading", { name: "遠程插件集", exact: true }).waitFor();
   await page.getByRole("button", { name: "保存訂閲 · 遠程插件集", exact: true }).click();
-  await page.getByRole("button", { name: "刷新訂閲 · 遠程插件集", exact: true }).waitFor();
+  const refreshSubscription = page.getByRole("button", { name: "刷新訂閲 · 遠程插件集", exact: true });
+  await refreshSubscription.click();
+  // Refresh selects only new or changed entries; include the installed entry for this test.
+  await page.getByRole("button", { name: "導入所選插件（2）", exact: true }).waitFor();
+  await page.getByRole("checkbox", { name: "全選可安裝條目", exact: true }).check();
   await page.getByRole("button", { name: "導入所選插件（3）", exact: true }).waitFor();
   assert.equal(distributionRequests.some(r => r.path.endsWith("/source")), false);
   await page.getByRole("checkbox", { name: "選擇 不下載條目", exact: true }).uncheck();
   await page.getByRole("button", { name: "導入所選插件（2）", exact: true }).click();
-  await page.getByLabel("插件導入結果").getByText(/檔案的 id 或 version 與列表不一致/).waitFor();
+  await page.getByLabel("插件導入結果").getByText(/fixture\.wrong · 檔案的 id 或 version 與確認的插件不一致/).waitFor();
   await installedTab(page);
   await distributed.getByText("已就緒", { exact: true }).waitFor({ state: "attached" });
   assert.equal(distributionRequests.some(r => r.path.endsWith("/missing")), false);
@@ -488,17 +528,25 @@ try {
   await rail.getByRole("button", { name: "插件中心", exact: true }).click();
   await importTab(page);
   await page.getByRole("button", { name: "取消訂閲 · 遠程插件集", exact: true }).click();
-  await page.getByRole("button", { name: "保存訂閲 · 遠程插件集", exact: true }).waitFor({ state: "detached" });
+  await refreshSubscription.waitFor({ state: "detached" });
   await page.screenshot({ path: join(output, "plugin-distribution.png") });
   assert(distributionRequests.every(r => !r.headers.cookie && !r.headers.authorization && !r.headers["x-fixture-token"]));
-  report.passed.push("Native-file selection transport, local relative manifest, install-only, redirected extensionless remote manifest, selected-only downloads, identity mismatch isolation, update preview without replacement, failed-update restoration and selected higher-version installation");
+  report.passed.push("Native-file selection transport, local relative manifest, install-only, plaintext rejection before download, redirected extensionless HTTPS manifest, selected-only downloads, identity mismatch isolation, update preview without replacement, failed-update restoration and selected higher-version installation");
   }
   assert.deepEqual(errors, []); assert.deepEqual(report.external, []); assert(upstream.every(r => r.url === "/" || r.token === "local-fixture"));
   await writeFile(join(output, "upstream.json"), JSON.stringify(upstream, null, 2));
 } catch (e) {
   report.error = String(e.stack || e); process.exitCode = 1; console.error(report.error); await page?.screenshot({ path: join(output, "failure.png") }).catch(() => {});
 } finally {
-  await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2)); await browser?.close(); await vite?.close(); server?.closeAllConnections(); await new Promise(resolve => server ? server.close(resolve) : resolve()); host?.kill();
+  await writeFile(join(output, "report.json"), JSON.stringify(report, null, 2));
+  await browser?.close();
+  await vite?.close();
+  for (const fixture of [server, distributionServer]) {
+    if (!fixture) continue;
+    fixture.closeAllConnections();
+    await new Promise(resolve => fixture.close(resolve));
+  }
+  host?.kill();
   assert(resolve(data).startsWith(resolve(tmpdir()) + sep) && basename(data).startsWith("hghub-hpp-"), "Refuse cleanup outside the generated fixture directory");
   await rm(data, { recursive: true, force: true }); console.log(JSON.stringify(report, null, 2)); console.log(`Artifacts: ${output}`);
 }

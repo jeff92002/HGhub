@@ -26,12 +26,18 @@ mod windows {
     use semver::Version;
     use serde::Deserialize;
     use sha2::{Digest, Sha256};
-    use std::{io::Write, time::Duration};
+    use std::{
+        fs::{File, OpenOptions},
+        io::{Read, Write},
+        path::Path,
+        time::Duration,
+    };
     use tauri::Manager;
 
     const LATEST: &str = "https://api.github.com/repos/jeff92002/HGhub/releases/latest";
     const DOWNLOAD: &str = "https://github.com/jeff92002/HGhub/releases/download";
     const LIMIT: u64 = 256 * 1024 * 1024;
+    const RELEASE_INFO_LIMIT: usize = 4 * 1024 * 1024;
     static INSTALLING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[derive(Deserialize)]
@@ -86,6 +92,42 @@ mod windows {
         ))
     }
 
+    async fn release_info(mut response: reqwest::Response) -> Result<Release, String> {
+        let mut data = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| "無法讀取 GitHub 發佈資料")?
+        {
+            if chunk.len() > RELEASE_INFO_LIMIT - data.len() {
+                return Err("GitHub 發佈資料過大".into());
+            }
+            data.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&data).map_err(|_| "GitHub 發佈資料無效".into())
+    }
+
+    // Keep this handle alive through CreateProcess. Windows will deny writers and
+    // renames while the verified image is being selected for execution.
+    fn verified_image(path: &Path, size: u64, expected: &str) -> Result<File, String> {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_SHARE_READ: u32 = 1;
+            options.share_mode(FILE_SHARE_READ);
+        }
+        let mut file = options.open(path).map_err(|_| "無法鎖定更新安裝檔")?;
+        let mut sha = Sha256::new();
+        let read = std::io::copy(&mut (&mut file).take(size + 1), &mut sha)
+            .map_err(|_| "無法讀取更新安裝檔")?;
+        if read != size || format!("{:x}", sha.finalize()) != expected {
+            return Err("安裝檔校驗失敗，請重新下載".into());
+        }
+        Ok(file)
+    }
+
     pub(super) async fn install(
         app: tauri::AppHandle,
         tag: String,
@@ -115,15 +157,13 @@ mod windows {
             }))
             .build()
             .map_err(|_| "無法建立更新連線")?;
-        let release: Release = client
+        let response = client
             .get(LATEST)
             .send()
             .await
             .and_then(|r| r.error_for_status())
-            .map_err(|_| "無法從 GitHub 確認最新版本，請重新檢查")?
-            .json()
-            .await
-            .map_err(|_| "GitHub 發佈資料無效")?;
+            .map_err(|_| "無法從 GitHub 確認最新版本，請重新檢查")?;
+        let release = release_info(response).await?;
         let (url, size, hash) = installer(&release, &tag, &app.package_info().version)?;
         let report = |phase, downloaded| {
             let _ = on_progress.send(super::UpdateProgress {
@@ -169,11 +209,18 @@ mod windows {
         }
         let path = dir.join("HGhub-update.exe");
         drop(file.persist(&path).map_err(|_| "無法儲存已驗證的安裝檔")?);
+        let verified = tokio::task::spawn_blocking({
+            let path = path.clone();
+            move || verified_image(&path, size, &hash)
+        })
+        .await
+        .map_err(|_| "無法完成安裝檔校驗")??;
         report("installing", total);
         std::process::Command::new(path)
             .args(["/UPDATE", "/P", "/R"])
             .spawn()
             .map_err(|_| "無法啟動更新安裝程式")?;
+        drop(verified);
         app.exit(0);
         Ok(())
     }
@@ -181,6 +228,22 @@ mod windows {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn staged_image_must_match_release_bytes_at_launch() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("fixture.exe");
+            let data = b"ordinary update test fixture";
+            let hash = format!("{:x}", Sha256::digest(data));
+            std::fs::write(&path, data).unwrap();
+            let held = verified_image(&path, data.len() as u64, &hash).unwrap();
+            #[cfg(windows)]
+            assert!(OpenOptions::new().write(true).open(&path).is_err());
+            drop(held);
+            assert!(verified_image(&path, data.len() as u64 - 1, &hash).is_err());
+            std::fs::write(&path, vec![0; data.len()]).unwrap();
+            assert!(verified_image(&path, data.len() as u64, &hash).is_err());
+        }
 
         #[test]
         fn accepts_only_the_matching_newer_stable_installer_with_digest() {

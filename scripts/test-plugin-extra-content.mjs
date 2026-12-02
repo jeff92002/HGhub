@@ -56,8 +56,15 @@ export async function testPluginExtraContent({ page, dispatch, root, base, outpu
   assert.equal(markup.unsafe, 0); assert.equal(markup.executed, undefined);
   assert.equal(markup.images.length, 1); assert(markup.images.every(u => new URL(u).hostname === "127.0.0.1" && new URL(u).pathname.startsWith("/hpp/")));
   assert.equal(await page.getByRole("link", { name: "無效連結", exact: true }).count(), 0);
-  await page.getByRole("link", { name: "外部參考連結", exact: true }).click();
-  assert((await page.evaluate(() => window.__HPP_TEST_OPENED_URLS__)).includes("https://article.example/read"));
+  const articleLink = page.getByRole("link", { name: "外部參考連結", exact: true });
+  assert.equal(await articleLink.getAttribute("href"), null);
+  const opened = () => page.evaluate(() => window.__HPP_TEST_OPENED_URLS__.filter(url => url === "https://article.example/read").length);
+  const count = await opened();
+  await articleLink.click();
+  await articleLink.focus();
+  await articleLink.press("Enter");
+  await articleLink.click({ button: "middle" });
+  assert.equal(await opened(), count + 3, "Mouse, keyboard and middle click use the host handoff");
   await page.getByRole("button", { name: "雲端點贊", exact: true }).click();
   await page.getByRole("button", { name: "取消雲端點贊", exact: true }).waitFor();
   await page.getByRole("button", { name: "查看評論", exact: true }).click();

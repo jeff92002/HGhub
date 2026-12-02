@@ -1,4 +1,4 @@
-import { openRecommendations, selectCategorySource, playerPanel, chooseEpisode } from "./frontend-navigation.mjs";
+import { openRecommendations, selectCategorySource, playerPanel, chooseEpisode, leavePlayer } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,17 +19,22 @@ export async function testPluginSourceSwitch({ page, dispatch, root, base, outpu
       if (!r.url().endsWith("/__hpp_test_ipc")) return false;
       const p = r.request().postDataJSON(); return p.action === "library.progress.set" && p.params.positionSec >= seconds;
     });
-    await page.evaluate(seconds => { const v = document.querySelector("video"); v.currentTime = seconds; v.dispatchEvent(new Event("timeupdate")); v.pause(); }, seconds);
+    const video = page.locator(".hg-watching:visible video");
+    await video.evaluate(async v => { if (v.paused) await v.play(); });
+    await page.waitForFunction(seconds => {
+      const v = document.querySelector(".hg-watching video");
+      return v && !v.seeking && v.readyState >= 3 && v.currentTime >= seconds;
+    }, seconds);
+    await video.evaluate(v => v.pause());
     await saved;
   };
   await page.reload(); await openRecommendations(page,"原始虛構源");
   await page.getByLabel("原始虛構源的推薦").getByRole("button", { name: /跨源合成作品/ }).click();
-  await chooseEpisode(page, 'a:actual');
-  await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   await page.getByRole("button", { name: "本地收藏", exact: true }).click();
   await page.getByRole("button", { name: "取消本地收藏", exact: true }).waitFor();
-  await playerPanel(page, '詳情');
-  await page.getByRole("button", { name: "追更", exact: true }).click();
+  await page.getByRole("button", { name: "追更這部作品", exact: true }).click();
+  await chooseEpisode(page, 'a:actual');
+  await page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.5);
   await pauseAt(2);
   await playerPanel(page, '播放設定'); await page.getByRole('button', { name: '換源', exact: true }).click();
   let dialog = page.getByRole("dialog", { name: "換源 · 跨源合成作品", exact: true });
@@ -83,8 +88,9 @@ export async function testPluginSourceSwitch({ page, dispatch, root, base, outpu
   await page.waitForFunction(old => { const v = document.querySelector("video"); return v?.currentSrc && v.currentSrc !== old && v.currentTime >= 2.5; }, oldSource);
   assert.equal((await inspect(ids[1])).playback.episodeId, "b:ambiguous:two");
   // Return to original via the local library and select a paged candidate.
+  await leavePlayer(page);
   await rail.getByRole("button", { name: "我的", exact: true }).click();
-  const originalCard = page.locator(".hpp-local-entry").filter({ hasText: "原始虛構源" });
+  const originalCard = page.locator(".hpp-local-entry").filter({ hasText: "原始虛構源", has: page.getByRole("button", { name: "查看作品", exact: true }) });
   await originalCard.locator("summary").click();
   await originalCard.getByRole("button", { name: "關聯來源", exact: true }).click();
   await originalCard.getByRole("button", { name: /候選虛構源/ }).first().waitFor();
@@ -115,6 +121,7 @@ export async function testPluginSourceSwitch({ page, dispatch, root, base, outpu
     };
   });
   assert.deepEqual(rules, { noSeason: "new", indexOnly: true, conflictingSeason: true, incomplete: true });
+  await leavePlayer(page);
   await rail.getByRole("button", { name: "首頁", exact: true }).click();
   for (const id of ids) await operation("remove", { id });
   assert((await associations()).length >= 2, "Uninstall retains local source associations");
