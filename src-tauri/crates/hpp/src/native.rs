@@ -8,6 +8,7 @@ use rsa::{pkcs1::DecodeRsaPublicKey, pkcs8::DecodePublicKey, PublicKey};
 use serde_json::{json, Value};
 use sha2::Digest;
 use std::collections::HashMap;
+mod html_budget;
 mod logs;
 pub(crate) use logs::validation_log;
 pub use logs::Logs;
@@ -26,6 +27,9 @@ const HTML_ATTRIBUTE_CHARGE: usize = 512;
 const HTML_CLONED_ATTRIBUTE_CHARGE: usize = 64;
 
 fn html_document_charge(html: &str) -> Option<usize> {
+    if let Some(charge) = html_budget::balanced_charge(html) {
+        return Some(charge);
+    }
     let mut markup = 0usize;
     let mut attributes = 0usize;
     let mut max_tag_attributes = 0usize;
@@ -763,6 +767,54 @@ mod html_resource_tests {
 
         assert_eq!(error.code, "INVALID_ARGUMENT");
         assert_eq!(native.nodes.len(), 1);
+    }
+
+    #[test]
+    fn movie_catalog_fits_and_uses_the_shared_budget_until_cleanup() {
+        let mut html = String::from("<html><body><ul>");
+        for i in 0..600 {
+            html.push_str(&format!(
+                concat!(
+                    r#"<li class="movie-card" data-id="{0}"><article class="summary">"#,
+                    r#"<a class="poster" href="/movies/{0}">"#,
+                    r#"<img alt="Poster {0}" loading="lazy" src="/posters/{0}.jpg"></a>"#,
+                    r#"<header><h2><a href="/movies/{0}">Movie {0}</a></h2></header>"#,
+                    r#"<p class="metadata"><span class="year">2025</span>"#,
+                    r#"<span class="genre">Comedy</span></p></article></li>"#
+                ),
+                i
+            ));
+        }
+        html.push_str("</ul></body></html>");
+        let mut native = Native::new(Default::default());
+        let root = parse(&mut native, html.clone()).unwrap();
+        let nodes = call(
+            &mut native,
+            "html.node",
+            json!({"handle": root, "op": "select", "selector": "article h2 a"}),
+        )
+        .unwrap();
+        assert_eq!(nodes.as_array().unwrap().len(), 600);
+        let last = call(
+            &mut native,
+            "html.node",
+            json!({"handle": nodes[599], "op": "text"}),
+        )
+        .unwrap();
+        assert_eq!(last, "Movie 599");
+        let used = native.native_bytes;
+        let second = native.sync(
+            "html.parse",
+            Transfer::from_json(json!({"html": html})),
+            "overlap",
+        );
+        assert_eq!(second.unwrap_err().code, "INVALID_ARGUMENT");
+        assert_eq!(native.native_bytes, used);
+        native.clear("call");
+        assert_eq!(native.native_bytes, 0);
+        assert!(parse(&mut native, html.repeat(2)).is_err());
+        assert!(native.docs.is_empty());
+        parse(&mut native, html).unwrap();
     }
 
     #[test]
