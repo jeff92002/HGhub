@@ -1,0 +1,62 @@
+name: Publish Windows v0.0.19
+
+on:
+  push:
+    branches: [release/windows/v0.0.19]
+
+permissions:
+  contents: read
+
+concurrency: publish-windows-v0.0.19
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.0.19
+      BUILD: '46808187438'
+      COMMIT: 91eb55d77898b628a320c851942a9b99340dc4b1
+      INSTALLER: HGhub_0.0.19_x64-setup.exe
+      DIGEST: 94c18abe6a8f0d40ab32dcc84c24ae1aeae16f00788604c294bf01e1a5a52784
+    steps:
+      - name: Verify the tagged build and installer
+        run: |
+          set -euo pipefail
+          build_info=$(gh api "repos/$GH_REPO/actions/runs/$BUILD")
+          jq -e --arg commit "$COMMIT" '.conclusion == "success" and .head_sha == $commit and .path == ".github/workflows/windows-installer.yml"' <<< "$build_info" >/dev/null
+          gh run download "$BUILD" --name HGhub-Windows-x64 --dir installer
+          printf '%s  %s\n' "$DIGEST" "installer/$INSTALLER" | sha256sum --check
+      - name: Tag the verified application commit
+        run: |
+          set -euo pipefail
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
+          if ! jq -e --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" >/dev/null
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$COMMIT"
+      - name: Publish the Windows installer
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json assets,isDraft,isPrerelease >existing.json 2>/dev/null; then
+            jq -e --arg file "$INSTALLER" --arg hash "sha256:$DIGEST" '
+              (.isDraft == false) and (.isPrerelease == false) and
+              (.assets | length == 1 and any(.[]; .name == $file and .digest == $hash))
+            ' existing.json >/dev/null
+            exit 0
+          fi
+          cat >notes.md <<'NOTES'
+          **Windows x64 安全更新**
+
+          - 安裝同更新插件時，HGhub 會核對插件身份。移除插件後，未完成嘅工作亦無法再寫入資料。
+          - 切換帳戶會關閉舊播放連線。外部播放確認畫面會顯示來源插件同實際開啟嘅地址。
+          - 加強插件網絡請求、Cookie、背景工作同記憶體用量限制。「所有域名」最多保留 512 項紀錄。
+
+          已安裝支援程式內更新嘅 Windows 版，可以喺「設定 → 檢查更新」下載。首次安裝請下載下方嘅 x64 安裝檔。
+          NOTES
+          gh release create "$TAG" "installer/$INSTALLER" --verify-tag --latest --title "HGhub $TAG" --notes-file notes.md
