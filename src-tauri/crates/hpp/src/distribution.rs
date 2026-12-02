@@ -91,7 +91,6 @@ pub(super) struct Candidate {
     pub(super) info: ImportItem,
     pub(super) origin: PluginOrigin,
     pub(super) code: Option<String>,
-    pub(super) expected: Option<(String, String)>,
     pub(super) revision: Option<String>,
 }
 #[derive(Clone)]
@@ -413,7 +412,6 @@ impl PluginManager {
                         manifest_name: list["name"].as_str().map(String::from),
                     },
                     code: None,
-                    expected: Some((id, version)),
                     revision: None,
                 });
             }
@@ -447,7 +445,6 @@ impl PluginManager {
                     manifest_name: None,
                 },
                 code: Some(document.text),
-                expected: Some((meta.id, meta.version)),
                 revision: None,
             };
             Ok((meta.name, meta.description, vec![item]))
@@ -527,7 +524,6 @@ impl PluginManager {
                         manifest_name: None,
                     },
                     code: None,
-                    expected: None,
                     revision: None,
                 }),
             }
@@ -608,19 +604,9 @@ impl PluginManager {
                             .text
                     }
                 };
-                let meta = Self::inspect_document(&code).await?;
-                if candidate
-                    .expected
-                    .as_ref()
-                    .is_some_and(|(id, version)| id != &meta.id || version != &meta.version)
-                {
-                    return Err(PluginError::invalid("檔案的 id 或 version 與列表不一致"));
-                }
-                if op.cancel.is_cancelled() {
-                    return Err(PluginError::cancelled());
-                }
                 self.install_code(
                     code,
+                    Some((&candidate.info.id, &candidate.info.version)),
                     Some(
                         candidate
                             .origin
@@ -699,7 +685,7 @@ impl PluginManager {
             return Err(PluginError::new("UNSUPPORTED", "沒有更新地址"));
         };
         let mut next_origin = origin.clone();
-        let code = if origin.kind == "manifest" {
+        let (code, expected_version) = if origin.kind == "manifest" {
             let location = origin
                 .manifest
                 .as_ref()
@@ -727,19 +713,16 @@ impl PluginManager {
                 .load_document(&next_origin.location, cancel)
                 .await?
                 .text;
-            let meta = Self::inspect_document(&code).await?;
-            if meta.id != id || meta.version != candidate.info.version {
-                return Err(PluginError::invalid(
-                    "更新檔案的 id 或 version 與來源列表不一致",
-                ));
-            }
-            code
+            (code, Some(candidate.info.version))
         } else {
-            self.load_document(&origin.location, cancel).await?.text
+            (self.load_document(&origin.location, cancel).await?.text, None)
         };
         let meta = Self::inspect_document(&code).await?;
         if meta.id != id {
             return Err(PluginError::invalid("更新檔案的插件 ID 不一致"));
+        }
+        if expected_version.is_some_and(|version| version != meta.version) {
+            return Err(PluginError::invalid("更新檔案的版本與來源列表不一致"));
         }
         if model::version(&meta.version)? <= model::version(&entry.meta.version)? {
             return Ok(None);
@@ -761,7 +744,6 @@ impl PluginManager {
             } else {
                 next_origin
             },
-            expected: Some((id.into(), meta.version)),
             code: Some(code),
             revision: Some(revision),
         }))
@@ -873,12 +855,9 @@ impl PluginManager {
             self.root.join(id).join("plugin.previous.json"),
         )?)
         .map_err(|_| PluginError::invalid("恢復檔案損壞"))?;
-        let meta = Self::inspect_document(&snapshot.code).await?;
-        if meta.id != id {
-            return Err(PluginError::invalid("恢復檔案身份不一致"));
-        }
         self.install_code(
             snapshot.code,
+            Some((id, &snapshot.entry.meta.version)),
             snapshot.entry.source,
             snapshot.entry.origin,
             true,
@@ -946,7 +925,6 @@ mod tests {
                 manifest_name: None,
             },
             code: Some("export const meta = {};".into()),
-            expected: None,
             revision: None,
         };
         assert!(validate_candidate_transport(&candidate).is_err());
@@ -965,6 +943,7 @@ mod tests {
         let guard = manager.mutation.lock().await;
         let task = manager.install_code(
             include_str!("../tests/fixtures/synthetic.js").into(),
+            None,
             None,
             None,
             false,

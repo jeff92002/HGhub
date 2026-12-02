@@ -48,7 +48,7 @@ export default function DomainProtection() {
     {message && <p role="status">{message}</p>}
     <div className="domain-log">
       <h4>網絡紀錄</h4>
-      <p>域名按插件統計。最近連線同封鎖紀錄各保留 512 次，關閉程式後清空。</p>
+      <p>域名按插件統計，最多保留 512 項，滿額後先移除最早加入嘅項目。最近連線同封鎖紀錄各保留 512 次，關閉程式後清空。</p>
       <nav aria-label="網絡紀錄種類">{(Object.keys(labels) as View[]).map(key =>
         <button key={key} aria-pressed={view===key} onClick={()=>{setView(key);setLimit(40);}}>{labels[key]}</button>)}</nav>
       <div className="domain-log-actions"><button disabled={busy} onClick={()=>void run(refresh)}><IRefresh size={16}/>重新整理紀錄</button>

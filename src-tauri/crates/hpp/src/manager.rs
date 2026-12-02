@@ -485,6 +485,7 @@ impl PluginManager {
     ) -> Result<PluginInfo> {
         self.install_code(
             code,
+            None,
             source,
             None,
             allow_downgrade,
@@ -498,6 +499,7 @@ impl PluginManager {
     async fn install_code(
         &self,
         code: String,
+        expected_identity: Option<(&str, &str)>,
         source: Option<String>,
         origin: Option<PluginOrigin>,
         allow_downgrade: bool,
@@ -512,10 +514,10 @@ impl PluginManager {
             _ = cancel.cancelled() => return Err(PluginError::cancelled()),
             guard = self.mutation.lock() => guard,
         };
-        let copy = code.clone();
-        let meta = tokio::task::spawn_blocking(move || runtime::inspect(&copy))
-            .await
-            .map_err(|_| PluginError::internal("插件檢查失敗"))??;
+        let meta = Self::inspect_document(&code).await?;
+        if expected_identity.is_some_and(|(id, version)| meta.id != id || meta.version != version) {
+            return Err(PluginError::invalid("檔案的 id 或 version 與確認的插件不一致"));
+        }
         if cancel.is_cancelled() {
             return Err(PluginError::cancelled());
         }

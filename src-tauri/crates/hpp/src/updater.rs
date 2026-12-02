@@ -397,13 +397,10 @@ impl PluginManager {
                 let code = candidate
                     .code
                     .ok_or_else(|| PluginError::invalid("暫存更新缺少檔案"))?;
-                let meta = Self::inspect_document(&code).await?;
-                if meta.id != item.id || meta.version != item.version {
-                    return Err(PluginError::invalid("暫存更新身份不一致"));
-                }
                 let origin = candidate.origin;
                 self.install_code(
                     code,
+                    Some((&item.id, &item.version)),
                     Some(origin.manifest.as_ref().unwrap_or(&origin.location).clone()),
                     Some(origin),
                     false,

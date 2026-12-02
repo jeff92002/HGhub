@@ -11,6 +11,8 @@ use std::{
 };
 use url::Host;
 
+const MAX_DOMAIN_ENTRIES: usize = 512;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DomainRules {
@@ -102,6 +104,7 @@ struct State {
     rules: DomainRules,
     generation: u64,
     domains: BTreeMap<(String, String), (String, Counts)>,
+    domain_order: VecDeque<(String, String)>,
     recent: VecDeque<Event>,
     blocked: VecDeque<Event>,
 }
@@ -181,9 +184,16 @@ impl DomainGuard {
         if only_denied && reason.is_none() {
             return Ok(());
         }
-        let (_, counts) = state
-            .domains
-            .entry((plugin_id.into(), host.clone()))
+        let key = (plugin_id.to_owned(), host.clone());
+        if !state.domains.contains_key(&key) {
+            if state.domain_order.len() == MAX_DOMAIN_ENTRIES {
+                if let Some(oldest) = state.domain_order.pop_front() {
+                    state.domains.remove(&oldest);
+                }
+            }
+            state.domain_order.push_back(key.clone());
+        }
+        let (_, counts) = state.domains.entry(key)
             .or_insert_with(|| (plugin_name.into(), Counts::default()));
         counts.attempts += 1;
         counts.blocked += u64::from(reason.is_some());
@@ -223,6 +233,7 @@ impl DomainGuard {
     pub(crate) fn clear(&self) {
         let mut state = self.state.lock().unwrap();
         state.domains.clear();
+        state.domain_order.clear();
         state.recent.clear();
         state.blocked.clear();
     }
@@ -231,6 +242,20 @@ impl DomainGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn domain_totals_evict_oldest_entries_and_still_enforce_rules() {
+        let guard = DomainGuard::default();
+        guard.set(DomainRules { whitelist_only: true, ..Default::default() }).unwrap();
+        for i in 0..=MAX_DOMAIN_ENTRIES {
+            assert!(guard.authorize("fixture", "Fixture", &format!("host-{i}.example"), "API").is_err());
+        }
+        let activity = guard.activity();
+        let rows = activity["domains"].as_array().unwrap();
+        assert_eq!(rows.len(), MAX_DOMAIN_ENTRIES);
+        assert!(!rows.iter().any(|row| row["domain"] == "host-0.example"));
+        assert!(rows.iter().all(|row| row["blocked"] == 1));
+    }
+
     #[test]
     fn rules_survive_restart_but_logs_do_not_and_invalid_updates_are_atomic() {
         let dir = tempfile::tempdir().unwrap();
