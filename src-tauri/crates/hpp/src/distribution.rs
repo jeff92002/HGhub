@@ -91,6 +91,8 @@ pub(super) struct Candidate {
     pub(super) info: ImportItem,
     pub(super) origin: PluginOrigin,
     pub(super) code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) inspected_meta: Option<Meta>,
     pub(super) expected: Option<(String, String)>,
     pub(super) revision: Option<String>,
 }
@@ -388,6 +390,7 @@ impl PluginManager {
                         manifest_name: list["name"].as_str().map(String::from),
                     },
                     code: None,
+                    inspected_meta: None,
                     expected: Some((id, version)),
                     revision: None,
                 });
@@ -422,7 +425,8 @@ impl PluginManager {
                     manifest_name: None,
                 },
                 code: Some(document.text),
-                expected: Some((meta.id, meta.version)),
+                inspected_meta: Some(meta.clone()),
+                expected: Some((meta.id.clone(), meta.version.clone())),
                 revision: None,
             };
             Ok((meta.name, meta.description, vec![item]))
@@ -477,6 +481,7 @@ impl PluginManager {
                         let size = candidate.code.as_ref().map_or(0, String::len);
                         if bytes + size > 32 * JS_LIMIT {
                             candidate.code = None;
+                            candidate.inspected_meta = None;
                         } else {
                             bytes += size;
                         }
@@ -502,6 +507,7 @@ impl PluginManager {
                         manifest_name: None,
                     },
                     code: None,
+                    inspected_meta: None,
                     expected: None,
                     revision: None,
                 }),
@@ -583,7 +589,10 @@ impl PluginManager {
                             .text
                     }
                 };
-                let meta = Self::inspect_document(&code).await?;
+                let meta = match (&candidate.code, &candidate.inspected_meta) {
+                    (Some(_), Some(meta)) => meta.clone(),
+                    _ => Self::inspect_document(&code).await?,
+                };
                 if candidate
                     .expected
                     .as_ref()
@@ -595,7 +604,7 @@ impl PluginManager {
                     return Err(PluginError::cancelled());
                 }
                 self.install_code(
-                    code,
+                    InspectedCode { code, meta },
                     Some(
                         candidate
                             .origin
@@ -674,6 +683,7 @@ impl PluginManager {
             return Err(PluginError::new("UNSUPPORTED", "没有更新地址"));
         };
         let mut next_origin = origin.clone();
+        let mut manifest_version = None;
         let code = if origin.kind == "manifest" {
             let location = origin
                 .manifest
@@ -697,22 +707,24 @@ impl PluginManager {
             if model::version(&candidate.info.version)? <= model::version(&entry.meta.version)? {
                 return Ok(None);
             }
+            manifest_version = Some(candidate.info.version);
             next_origin = candidate.origin;
-            let code = self
+            self
                 .load_document(&next_origin.location, cancel)
                 .await?
-                .text;
-            let meta = Self::inspect_document(&code).await?;
-            if meta.id != id || meta.version != candidate.info.version {
-                return Err(PluginError::invalid(
-                    "更新文件的 id 或 version 与来源列表不一致",
-                ));
-            }
-            code
+                .text
         } else {
             self.load_document(&origin.location, cancel).await?.text
         };
         let meta = Self::inspect_document(&code).await?;
+        if manifest_version
+            .as_ref()
+            .is_some_and(|version| meta.id != id || version != &meta.version)
+        {
+            return Err(PluginError::invalid(
+                "更新文件的 id 或 version 与来源列表不一致",
+            ));
+        }
         if meta.id != id {
             return Err(PluginError::invalid("更新文件的插件 ID 不一致"));
         }
@@ -724,8 +736,8 @@ impl PluginManager {
             info: ImportItem {
                 key: uuid::Uuid::new_v4().to_string(),
                 id: id.into(),
-                name: meta.name,
-                description: meta.description,
+                name: meta.name.clone(),
+                description: meta.description.clone(),
                 version: meta.version.clone(),
                 source: next_origin.location.clone(),
                 installed_version: Some(entry.meta.version),
@@ -736,7 +748,8 @@ impl PluginManager {
             } else {
                 next_origin
             },
-            expected: Some((id.into(), meta.version)),
+            inspected_meta: Some(meta.clone()),
+            expected: Some((id.into(), meta.version.clone())),
             code: Some(code),
             revision: Some(revision),
         }))
@@ -853,7 +866,10 @@ impl PluginManager {
             return Err(PluginError::invalid("恢复文件身份不一致"));
         }
         self.install_code(
-            snapshot.code,
+            InspectedCode {
+                code: snapshot.code,
+                meta,
+            },
             snapshot.entry.source,
             snapshot.entry.origin,
             true,
@@ -871,14 +887,71 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn install_identity_stays_bound_to_inspected_meta() {
+        let root = tempfile::tempdir().unwrap();
+        let manager = PluginManager::with_mode(root.path().into(), Some(false)).unwrap();
+        let original = include_str!("../tests/fixtures/synthetic.js").to_string();
+        manager
+            .import_code_mode(original.clone(), None, false, true)
+            .await
+            .unwrap();
+        let attack_code = original.replace("version: \"1.0.0\"", "version: \"2.0.0\"");
+        let reviewed_meta = Meta::parse(json!({
+            "id": "fixture.reviewed",
+            "name": "Reviewed plugin",
+            "version": "2.0.0",
+            "protocol": 1
+        }))
+        .unwrap();
+
+        let attempted = manager
+            .install_code(
+                InspectedCode {
+                    code: attack_code,
+                    meta: reviewed_meta,
+                },
+                None,
+                None,
+                false,
+                Some(true),
+                None,
+                false,
+                None,
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(attempted.meta.id, "fixture.reviewed");
+        assert_eq!(attempted.status, "failed");
+        assert!(attempted
+            .error
+            .as_ref()
+            .unwrap()
+            .message
+            .contains("安装时的检查结果"));
+        let installed = manager.list().await;
+        let victim = installed
+            .iter()
+            .find(|plugin| plugin.meta.id == "fixture.source")
+            .unwrap();
+        assert_eq!(victim.meta.version, "1.0.0");
+        assert_eq!(
+            std::fs::read_to_string(root.path().join("fixture.source/plugin.js")).unwrap(),
+            original
+        );
+    }
+
+    #[tokio::test]
     async fn cancelled_install_waiting_for_mutation_does_not_replace_plugin() {
         let root = tempfile::tempdir().unwrap();
         let manager = PluginManager::with_mode(root.path().into(), Some(false)).unwrap();
         let cancel = CancellationToken::new();
+        let code = include_str!("../tests/fixtures/synthetic.js").to_string();
+        let meta = PluginManager::inspect_document(&code).await.unwrap();
         // Another plugin operation owns the mutation lock while this import is queued.
         let guard = manager.mutation.lock().await;
         let task = manager.install_code(
-            include_str!("../tests/fixtures/synthetic.js").into(),
+            InspectedCode { code, meta },
             None,
             None,
             false,
