@@ -387,7 +387,7 @@ impl PluginManager {
                 }
                 let origin = candidate.origin;
                 self.install_code(
-                    code,
+                    InspectedCode { code, meta },
                     Some(origin.manifest.as_ref().unwrap_or(&origin.location).clone()),
                     Some(origin),
                     false,

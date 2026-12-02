@@ -451,7 +451,10 @@ impl Worker {
             let run = async move {
                 let make = || {
                     let e = Engine::new(logs.clone(), token_map.clone(), stop.clone())?;
-                    e.inspect(&source)?;
+                    let inspected = e.inspect(&source)?;
+                    if inspected != meta {
+                        return Err(PluginError::invalid("插件元信息与安装时的检查结果不一致"));
+                    }
                     let methods = e.install(
                         &meta,
                         &settings,

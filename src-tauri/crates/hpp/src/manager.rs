@@ -50,6 +50,10 @@ struct Installed {
     revision: String,
     retired: bool,
 }
+struct InspectedCode {
+    code: String,
+    meta: Meta,
+}
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginInfo {
@@ -463,8 +467,9 @@ impl PluginManager {
         allow_downgrade: bool,
         install_only: bool,
     ) -> Result<PluginInfo> {
+        let meta = Self::inspect_document(&code).await?;
         self.install_code(
-            code,
+            InspectedCode { code, meta },
             source,
             None,
             allow_downgrade,
@@ -477,7 +482,7 @@ impl PluginManager {
     }
     async fn install_code(
         &self,
-        code: String,
+        inspected: InspectedCode,
         source: Option<String>,
         origin: Option<PluginOrigin>,
         allow_downgrade: bool,
@@ -486,16 +491,13 @@ impl PluginManager {
         restoring: bool,
         cancel: Option<&tokio_util::sync::CancellationToken>,
     ) -> Result<PluginInfo> {
+        let InspectedCode { code, meta } = inspected;
         let cancel = cancel.cloned().unwrap_or_default();
         let _mutation = tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err(PluginError::cancelled()),
             guard = self.mutation.lock() => guard,
         };
-        let copy = code.clone();
-        let meta = tokio::task::spawn_blocking(move || runtime::inspect(&copy))
-            .await
-            .map_err(|_| PluginError::internal("插件检查失败"))??;
         if cancel.is_cancelled() {
             return Err(PluginError::cancelled());
         }
