@@ -202,3 +202,30 @@ async fn reject_invalid_modules_and_incompatible_requirements() {
     assert!(model::version("1.2.bad").is_err());
     assert!(model::version("01.2.3").is_err());
 }
+
+#[tokio::test]
+async fn detail_with_an_episode_button_returns_all_playlists() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = PluginManager::open(dir.path().into()).unwrap();
+    let plugin = manager
+        .import_code(include_str!("fixtures/episode-directory.js").into(), None, false)
+        .await
+        .unwrap();
+    let detail = manager
+        .call(
+            &plugin.meta.id,
+            "media.getDetail",
+            json!({"id": "series"}),
+            "episode-directory".into(),
+        )
+        .await
+        .unwrap();
+
+    let lists = detail["playlists"].as_array().unwrap();
+    assert_eq!(lists.len(), 6);
+    for (i, list) in lists.iter().enumerate() {
+        let episodes = list["episodes"].as_array().unwrap();
+        assert_eq!(episodes.len(), 240);
+        assert_eq!(episodes[239]["id"], format!("/watch/{}/240", i + 1));
+    }
+}
