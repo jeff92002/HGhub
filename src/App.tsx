@@ -3,6 +3,7 @@ import { useStore, type Tab } from "./store";
 import { isMobile } from "./environment";
 import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
 import ResizeHandles from "./components/ResizeHandles";
+import WebsiteIssueDialog from "./plugins/WebsiteIssueDialog";
 import Plugins from "./pages/Plugins";
 import { HostProvider, useHost } from "./plugins/HostContext";
 import { BrowseFrame, PluginRecommendations, PluginSearch } from "./plugins/BrowsePages";
@@ -54,6 +55,7 @@ function Application() {
       {pendingUpdates(host.updates).length>0&&!top&&<div className="hpp-global-updates" role="status"><span>{pendingUpdates(host.updates).length} 個插件有更新{host.updates.policy.autoInstall?"，將在播放結束後安裝":""}</span><button onClick={()=>manage()}>查看插件更新</button></div>}
     </main></div>
     {isMobile&&!top&&!app.fs&&!app.clean&&!app.watching&&<TabBar/>}
+    <WebsiteIssueDialog/>
     {app.platform==="windows"&&<ResizeHandles/>}
   </div>;
 }

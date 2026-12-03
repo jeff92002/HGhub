@@ -1,3 +1,4 @@
+import { reportWebsiteFailure } from "./websiteDiagnostic";
 import { useStore } from "../store";
 import { youtubeVideoId } from "../youtube";
 import { isMobile, platform } from "../environment";
@@ -85,7 +86,12 @@ export function PluginSearch({open,manage}:{open:OpenMedia;manage:()=>void}) {
         const previous=cursor===undefined?[]:old.get(p.meta.id)?.items||[],ids=new Set(previous.map(i=>i.id));
         return new Map(old).set(p.meta.id, {...r,next:repeated?null:r.next,items:[...previous,...r.items.filter(i=>{if(ids.has(i.id))return false;ids.add(i.id);return true;})]});
       });
-    }catch(e){if(n===epoch.current&&(e as {code?:string}).code!=="CANCELLED")setErrors(old => new Map(old).set(p.meta.id, pluginError(e)));}
+    } catch (e) {
+      if (n === epoch.current && (e as {code?:string}).code !== "CANCELLED") {
+        setErrors(old => new Map(old).set(p.meta.id, pluginError(e)));
+        reportWebsiteFailure(p.meta.id, "搜尋影片", e);
+      }
+    }
     finally{if(locks.current.get(p.meta.id)===n)locks.current.delete(p.meta.id);if(n===epoch.current)setBusy(old => new Map(old).set(p.meta.id, false));}
   };
   const search=(q=query)=>{q=q.trim();if(!q||!chosen.length)return;setQuery(q);setHistory(old=>[q,...old.filter(h=>h!==q)].slice(0,20));request.cancelAll();const n=++epoch.current;locks.current.clear();consumed.current.clear();failedCursors.current.clear();searchFilters.current=values;setSubmitted(q);setPages(new Map());setErrors(new Map());setWarnings(new Map());setBusy(new Map());setChoice(null);setSuggest([]);for(const p of chosen)void load(p,q,n);};

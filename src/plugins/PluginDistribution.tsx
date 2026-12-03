@@ -4,6 +4,8 @@ import { pluginCommand, pluginError, type InstalledPlugin } from "./client";
 import type { PluginFailure } from "./protocol";
 import { usePluginRequests } from "./usePluginRequests";
 import { useHost } from "./HostContext";
+import { makeWebsiteSource } from "./websiteSource";
+import { showWebsiteIssue } from "./websiteDiagnostic";
 import { platform } from "../environment";
 
 interface ImportItem {
@@ -24,6 +26,8 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
   const request = usePluginRequests();
   const host = useHost();
   const [location, setLocation] = useState(""), [code, setCode] = useState("");
+  const [website, setWebsite] = useState(""), [websiteName, setWebsiteName] = useState("");
+  const [websiteStatus, setWebsiteStatus] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null), [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [downgrade, setDowngrade] = useState(false), [installOnly, setInstallOnly] = useState(false);
@@ -40,6 +44,28 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
     try { await work(); } catch (e) { setError(pluginError(e)); }
     finally { setBusy(false); }
   };
+  const addWebsite = () => run(async () => {
+    setWebsiteStatus("");
+    let source: { id?: string; host?: string } = {};
+    let step = "檢查網址";
+    try {
+      const generated = await makeWebsiteSource(website, websiteName);
+      source = { id: generated.id, host: generated.host };
+      step = "建立片源";
+      const existing = plugins.find(p => p.meta.id === generated.id);
+      const plugin = existing || await request<InstalledPlugin>("import", {code: generated.code});
+      if (!existing) await reload();
+      if (plugin.error) throw plugin.error;
+      if (!plugin.enabled) { setWebsiteStatus("這個網址已加入，可在已安裝插件中啟用。"); return; }
+      step = "讀取片單";
+      setWebsiteStatus("已加入，正在讀取片單…");
+      await request("call", { id: generated.id, method: "catalog.list", args: { categoryId: "videos", limit: 1 } });
+      setWebsiteStatus(`已可在「分類」選擇「${plugin.meta.name}」查看影片。`);
+    } catch (e) {
+      setWebsiteStatus(step === "讀取片單" ? "片源已保留。可修改網址或再試一次。" : "");
+      showWebsiteIssue(step, e, source);
+    }
+  });
   const readLocations = async (locations: string[]) => {
     if (!locations.length) return;
     setReport([]); setUpdates([]);
@@ -67,6 +93,13 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
       </form>
       <div className="hpp-distribution-buttons"><label className="hpp-check"><input type="checkbox" checked={downgrade} disabled={busy} onChange={e => setDowngrade(e.target.checked)} />允許導入更低版本</label>
         <label className="hpp-check"><input type="checkbox" checked={installOnly} disabled={busy} onChange={e => setInstallOnly(e.target.checked)} />僅安裝，暫不啓用</label></div>
+      <form className="website-source-form" onSubmit={e => { e.preventDefault(); void addWebsite(); }}>
+        <h2>網站轉片源</h2>
+        <label>網站或影片網址<input placeholder="https://…" value={website} onChange={e => setWebsite(e.target.value)}/></label>
+        <label>片源名稱（選填）<input maxLength={60} value={websiteName} onChange={e => setWebsiteName(e.target.value)}/></label>
+        <button className="primary" disabled={busy || !website.trim()}>建立網站片源</button>
+        {websiteStatus && <p role="status">{websiteStatus}</p>}
+      </form>
       {busy && <button onClick={() => request.cancelAll()}>取消當前操作</button>}
     </section>
     <section className="plugin-local-import"><h2>本地檔案與開發調試</h2>      <div className="hpp-distribution-buttons">

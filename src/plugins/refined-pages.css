@@ -583,3 +583,13 @@
 html[data-legacy-flex-gap] [data-card-columns] .hpp-category-page .hpp-preview-strip>*+* {margin-left:14px}
 .hpp-library-page .history-selection {display:flex;align-items:center;gap:8px;padding:8px 0;font-size:12px;cursor:pointer}
 .hpp-library-page .history-selection input {width:18px;height:18px;flex-shrink:0;accent-color:var(--p-primary)}
+
+.hpp-plugins-page .website-source-form {display:grid;gap:10px;margin-top:16px;padding-top:16px;border-top:1px solid var(--surface-border)}
+.hpp-plugins-page .website-source-form h2 {margin:0}
+.website-source-form label {display:grid;gap:4px}
+.website-source-form input {width:100%;min-width:0}
+.website-source-form button {justify-self:start}
+.website-issue {margin:auto;width:min(28rem,92vw);border:1px solid var(--surface-border);border-radius:12px;padding:20px;background:var(--p-s1,#202128);color:var(--p-on)}
+.website-issue::backdrop {background:rgb(0 0 0 / 55%)}
+.website-issue textarea {display:block;width:100%;margin:12px 0;padding:8px;color:inherit;background:transparent}
+.website-issue button {padding:7px 12px;margin-right:8px;border:1px solid currentColor;border-radius:6px}

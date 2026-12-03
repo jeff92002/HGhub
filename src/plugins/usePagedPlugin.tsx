@@ -1,3 +1,4 @@
+import { reportWebsiteFailure } from "./websiteDiagnostic";
 import { useEffect, useRef, useState } from "react";
 import type { Page } from "./protocol";
 import { pluginError, type InstalledPlugin } from "./client";
@@ -26,7 +27,12 @@ export function usePagedPlugin<T extends { id: string }>({ plugin, method, args 
       const repeated = result.next !== undefined && result.next !== null && consumed.current.has(result.next);
       if (repeated) setWarning("來源返回了重複分頁遊標，已停止繼續載入。");
       current.current = { ...result, items, next: repeated ? null : result.next }; setPage(current.current);
-    } catch (e) { if (n === epoch.current && (e as { code?: string }).code !== "CANCELLED") setError(pluginError(e)); }
+    } catch (e) {
+      if (n === epoch.current && (e as { code?: string }).code !== "CANCELLED") {
+        setError(pluginError(e));
+        if (method === "catalog.list") reportWebsiteFailure(plugin.meta.id, "讀取片單", e);
+      }
+    }
     finally { if (n === epoch.current) { lock.current = false; setBusy(false); } }
   };
   useEffect(() => {

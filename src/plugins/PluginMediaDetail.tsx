@@ -1,3 +1,4 @@
+import { reportWebsiteFailure } from "./websiteDiagnostic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useHost, libraryKey, type LocalProgress } from "./HostContext";
 import { pluginCommand, pluginError, releaseMedia, onPluginAuthChange, onPluginAuthFailure, type InstalledPlugin, type PreparedMedia, type PlaybackChoices } from "./client";
@@ -146,7 +147,10 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
         current.current = { ep: liveEpisode, playlistId: liveList.id }; setEpisode(liveEpisode);
       }
       if (entry?.tracking) void host.put(plugin.meta.id, d).catch(e => setError(pluginError(e)));
-    }).catch(e => { if (live && e?.code !== 'CANCELLED') setError(pluginError(e)); });
+    }).catch(e => { if (live && e?.code !== 'CANCELLED') {
+      setError(pluginError(e));
+      reportWebsiteFailure(plugin.meta.id, "讀取分集", e);
+    } });
     return () => { live = false; };
   }, [plugin.meta.id, plugin.revision, mediaId, metadataRequest, needsDetail, detailRound]);
   useEffect(() => () => { autoStarted.current=false; startedFromSource.current=false; sequence.current++; if (session.current) releaseMedia(session.current.sessionId); void saveRef.current().catch(() => {}); }, [plugin.meta.id, mediaId]);
@@ -219,6 +223,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       return r.choices.resolverRoute;
     } catch (e) {
       if (n !== sequence.current) return;
+      reportWebsiteFailure(plugin.meta.id, reason === "refresh" ? "更新播放連結" : "準備播放", e);
       const available = (e as { playbackChoices?: PreparedMedia["choices"] })?.playbackChoices;
       setError(pluginError(e));
       setEpisode(available && startingEpisode ? ep : current.current?.ep || ep);
@@ -312,7 +317,10 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       }
       const next = host.prefs.playbackFallback && alternatives.find(s => !attempted.current.has(key(s)));
       if (next) { attempted.current.add(key(next)); void play(c.ep, "fallback", c.playlistId, next); }
-      else setError("播放失敗，已嘗試可用播放流，可手動切換線路或重試。");
+      else {
+        setError("播放失敗，已嘗試可用播放流，可手動切換線路或重試。");
+        reportWebsiteFailure(plugin.meta.id, "播放影片", {code:"MEDIA_ERROR"});
+      }
     }
   };
   const currentList = detail?.playlists.find(p => p.id === playlist);
