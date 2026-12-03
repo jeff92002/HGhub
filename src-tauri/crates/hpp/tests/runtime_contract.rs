@@ -4,7 +4,7 @@ use serde_json::json;
 #[tokio::test]
 async fn runtime_errors_logging_and_snapshots_follow_contract() {
     let dir = tempfile::tempdir().unwrap();
-    let manager = PluginManager::open(dir.path().into()).unwrap();
+    let manager = PluginManager::open(dir.path().into()).unwrap().with_app_version("8.4.2-rc.1".into());
     let source = r#"
       export const meta={id:'fixture.contract',name:'Runtime contract',version:'1.0.0',protocol:1};
       export default hg=>({
@@ -58,7 +58,7 @@ async fn runtime_errors_logging_and_snapshots_follow_contract() {
         .unwrap();
     let env: serde_json::Value =
         serde_json::from_str(value["items"][0]["title"].as_str().unwrap()).unwrap();
-    assert_eq!(env["app"]["version"], "0.0.1");
+    assert_eq!(env["app"]["version"], "8.4.2-rc.1");
     assert!(!env["features"].as_array().unwrap().contains(&json!("fake")));
     manager
         .call(

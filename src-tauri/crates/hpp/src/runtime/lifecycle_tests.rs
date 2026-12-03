@@ -14,7 +14,7 @@ async fn healthy_runtime_disposes_once_with_no_io_and_failed_hook_does_not_block
         let network = Arc::new(Network::new(meta.clone(), dir.path().into(), Some(false), Default::default()).unwrap());
         let logs: Logs = Default::default();
         let source = format!("export const meta={};export default hg=>({{media:{{getDetail(){{}},resolvePlayback(){{}}}},dispose(){{hg.log.info('dispose');{hook}}}}});", serde_json::to_string(&meta).unwrap());
-        let worker = Worker::spawn(source, meta, json!({}), Value::Null, store.clone(), network, logs.clone(), Default::default(), None).await.unwrap();
+        let worker = Worker::spawn(source, meta, json!({}), Value::Null, store.clone(), network, logs.clone(), Default::default(), None, env!("CARGO_PKG_VERSION").into()).await.unwrap();
         let started = Instant::now();
         worker.stop_and_wait().await.unwrap();
         assert!(started.elapsed() < Duration::from_secs(2));
@@ -36,7 +36,7 @@ async fn interrupted_runtime_skips_dispose() {
     let engine = Engine::new(logs.clone(), Default::default(), stop).unwrap();
     let meta = engine.inspect("export const meta={id:'fixture.skip',name:'Skip',version:'1.0.0',protocol:1};export default hg=>({media:{getDetail(){while(true){}},resolvePlayback(){}},dispose(){hg.log.info('must not run');}});").unwrap();
     engine
-        .install(&meta, &json!({}), &Value::Null, &Default::default(), false)
+        .install(&meta, &json!({}), &Value::Null, &Default::default(), false, env!("CARGO_PKG_VERSION"))
         .unwrap();
     engine
         .invoke(
@@ -104,6 +104,7 @@ export default hg=>({{media:{{
         Default::default(),
         Default::default(),
         None,
+        env!("CARGO_PKG_VERSION").into(),
     )
     .await
     .unwrap();

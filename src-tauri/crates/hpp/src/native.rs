@@ -24,6 +24,7 @@ pub struct Native {
     pub logs: Logs,
     docs: HashMap<u64, (String, dom_query::Document, usize)>,
     nodes: HashMap<u64, (u64, dom_query::NodeId)>,
+    node_handles: HashMap<(u64, dom_query::NodeId), u64>,
     native_bytes: usize,
     next: u64,
 }
@@ -33,6 +34,7 @@ impl Native {
             logs,
             docs: HashMap::new(),
             nodes: HashMap::new(),
+            node_handles: HashMap::new(),
             native_bytes: 0,
             next: 0,
         }
@@ -40,59 +42,48 @@ impl Native {
     pub fn clear(&mut self, scope: &str) {
         self.docs.retain(|_, (s, _, _)| s != scope);
         self.nodes.retain(|_, (d, _)| self.docs.contains_key(d));
-        self.native_bytes = self.docs.values().map(|(_, _, charge)| charge).sum::<usize>()
+        self.node_handles
+            .retain(|(d, _), _| self.docs.contains_key(d));
+        self.native_bytes = self
+            .docs
+            .values()
+            .map(|(_, _, charge)| charge)
+            .sum::<usize>()
             + self.nodes.len() * HTML_HANDLE_CHARGE;
     }
-    fn ensure_native_capacity(&self, charge: usize) -> Result<()> {
-        if self
-            .native_bytes
-            .checked_add(charge)
-            .map_or(true, |total| total > HTML_NATIVE_MEMORY_LIMIT)
-        {
+    fn ensure_html_capacity(&self, handles: usize, document_bytes: usize) -> Result<usize> {
+        if handles > MAX_HTML_HANDLES - self.nodes.len() {
+            return Err(PluginError::invalid("HTML 節點句柄預算超限"));
+        }
+        let charge = document_bytes + handles * HTML_HANDLE_CHARGE;
+        if charge > HTML_NATIVE_MEMORY_LIMIT - self.native_bytes {
             return Err(PluginError::invalid("HTML 資源預算超限"));
         }
-        Ok(())
+        Ok(charge)
     }
-    fn node_handle(&self, doc: u64, node: dom_query::NodeId) -> Option<u64> {
-        self.nodes.iter().find_map(|(handle, (owner, id))| {
-            (*owner == doc && *id == node).then_some(*handle)
-        })
-    }
-    fn handles_for_nodes(
-        &mut self,
-        doc: u64,
-        ids: Vec<dom_query::NodeId>,
-    ) -> Result<Vec<u64>> {
+    fn handles_for_nodes(&mut self, doc: u64, ids: Vec<dom_query::NodeId>) -> Result<Vec<u64>> {
         if ids.len() > MAX_HTML_SELECTION_RESULTS {
             return Err(PluginError::invalid("HTML 查詢結果超過節點上限"));
         }
-        let mut new_ids = Vec::new();
-        for id in &ids {
-            if self.node_handle(doc, *id).is_none() && !new_ids.contains(id) {
-                new_ids.push(*id);
-            }
+        // Most selections fit even when every node is new. At the limit, count
+        // only distinct unseen nodes so existing handles remain usable.
+        if self.ensure_html_capacity(ids.len(), 0).is_err() {
+            let unseen: std::collections::HashSet<_> = ids
+                .iter()
+                .filter(|id| !self.node_handles.contains_key(&(doc, **id)))
+                .collect();
+            self.ensure_html_capacity(unseen.len(), 0)?;
         }
-        if self
-            .nodes
-            .len()
-            .checked_add(new_ids.len())
-            .map_or(true, |total| total > MAX_HTML_HANDLES)
-        {
-            return Err(PluginError::invalid("HTML 節點句柄預算超限"));
-        }
-        let charge = new_ids
-            .len()
-            .checked_mul(HTML_HANDLE_CHARGE)
-            .ok_or_else(|| PluginError::invalid("HTML 節點句柄預算超限"))?;
-        self.ensure_native_capacity(charge)?;
-        for id in new_ids {
-            self.next += 1;
-            self.nodes.insert(self.next, (doc, id));
-        }
-        self.native_bytes += charge;
         Ok(ids
             .into_iter()
-            .map(|id| self.node_handle(doc, id).expect("node handle was inserted"))
+            .map(|id| {
+                *self.node_handles.entry((doc, id)).or_insert_with(|| {
+                    self.next += 1;
+                    self.nodes.insert(self.next, (doc, id));
+                    self.native_bytes += HTML_HANDLE_CHARGE;
+                    self.next
+                })
+            })
             .collect())
     }
     pub fn sync(&mut self, op: &str, p: Transfer, scope: &str) -> Result<Transfer> {
@@ -365,7 +356,7 @@ impl Native {
                 let document_charge = HTML_DOCUMENT_BASE_CHARGE
                     .checked_add(html.len())
                     .ok_or_else(|| PluginError::invalid("HTML 資源預算超限"))?;
-                self.ensure_native_capacity(document_charge + HTML_HANDLE_CHARGE)?;
+                let charge = self.ensure_html_capacity(1, document_charge)?;
                 self.next += 1;
                 let doc = self.next;
                 let d = dom_query::Document::from(html);
@@ -374,7 +365,8 @@ impl Native {
                 self.next += 1;
                 let handle = self.next;
                 self.nodes.insert(handle, (doc, root));
-                self.native_bytes += document_charge + HTML_HANDLE_CHARGE;
+                self.node_handles.insert((doc, root), handle);
+                self.native_bytes += charge;
                 json!(handle)
             }
             "html.node" => {
@@ -419,9 +411,7 @@ impl Native {
                             .map_err(|_| PluginError::invalid("CSS 選擇器無效"))?;
                         selected = Some(
                             dom_query::Selection::from(node)
-                                .select_matcher(&matcher)
-                                .nodes()
-                                .iter()
+                                .select_matcher_iter(&matcher)
                                 .take(MAX_HTML_SELECTION_RESULTS + 1)
                                 .map(|n| n.id)
                                 .collect::<Vec<_>>(),
@@ -430,8 +420,8 @@ impl Native {
                     }
                     "children" => {
                         selected = Some(
-                            node.element_children()
-                                .iter()
+                            node.children_it(false)
+                                .filter(|child| child.is_element())
                                 .take(MAX_HTML_SELECTION_RESULTS + 1)
                                 .map(|n| n.id)
                                 .collect(),
@@ -634,6 +624,39 @@ mod html_resource_tests {
     }
 
     #[test]
+    #[ignore = "timing benchmark; run single-threaded in release mode with --nocapture"]
+    fn benchmark_html_selection() {
+        use std::time::Instant;
+        for size in [24, 600, 1440, MAX_HTML_SELECTION_RESULTS] {
+            let html = format!(
+                "<ul>{}</ul>",
+                "<li><a href='/episode'>Play</a></li>".repeat(size)
+            );
+            let mut first = Vec::new();
+            let mut repeat = Vec::new();
+            for _ in 0..9 {
+                let mut native = Native::new(Default::default());
+                let root = parse(&mut native, html.clone()).unwrap();
+                let query = json!({"handle":root, "op":"select", "selector":"li a"});
+                let start = Instant::now();
+                let result = call(&mut native, "html.node", query.clone()).unwrap();
+                first.push(start.elapsed().as_nanos());
+                assert_eq!(result.as_array().unwrap().len(), size);
+                let start = Instant::now();
+                let again = call(&mut native, "html.node", query).unwrap();
+                repeat.push(start.elapsed().as_nanos());
+                assert_eq!(again, result);
+            }
+            first.sort_unstable();
+            repeat.sort_unstable();
+            println!(
+                "{size} links: first={} ns, repeated={} ns (medians)",
+                first[4], repeat[4]
+            );
+        }
+    }
+
+    #[test]
     fn repeated_selection_reuses_native_handle() {
         let mut native = Native::new(Default::default());
         let root = parse(&mut native, "<main><span>safe</span></main>".into()).unwrap();
@@ -708,18 +731,76 @@ mod html_resource_tests {
         assert_eq!(last, "Movie 599");
         let doc_charge = HTML_DOCUMENT_BASE_CHARGE + html.len() + HTML_HANDLE_CHARGE;
         assert_eq!(native.native_bytes, doc_charge + 600 * HTML_HANDLE_CHARGE);
-        native
+        let other_root = native
             .sync(
                 "html.parse",
                 Transfer::from_json(json!({"html": html})),
                 "overlap",
             )
-            .unwrap();
+            .unwrap()
+            .json();
+        let select = json!({"handle": other_root, "op":"select", "selector":"article h2 a"});
+        assert!(call(&mut native, "html.node", select.clone()).is_err());
+        let handles = native
+            .sync("html.node", Transfer::from_json(select.clone()), "overlap")
+            .unwrap()
+            .json();
+        assert_ne!(handles, nodes);
         native.clear("call");
-        assert_eq!(native.native_bytes, doc_charge);
+        assert_eq!(native.native_bytes, doc_charge + 600 * HTML_HANDLE_CHARGE);
+        assert_eq!(
+            native
+                .sync("html.node", Transfer::from_json(select), "overlap")
+                .unwrap()
+                .json(),
+            handles
+        );
         native.clear("overlap");
         assert_eq!(native.native_bytes, 0);
         parse(&mut native, html).unwrap();
+    }
+
+    #[test]
+    fn quota_checks_include_roots_and_keep_both_indexes_atomic() {
+        let mut native = Native::new(Default::default());
+        let group = "<a href='/episode'>Play</a>";
+        let html = [("a", 4096), ("b", 4096), ("c", 4096), ("d", 4095), ("e", 1)]
+            .map(|(class, count)| {
+                format!("<section class='{class}'>{}</section>", group.repeat(count))
+            })
+            .join("");
+        let root = parse(&mut native, html).unwrap();
+        let select = |n: &mut Native, selector: &str| {
+            call(
+                n,
+                "html.node",
+                json!({
+                    "handle": root, "op": "select", "selector": selector,
+                }),
+            )
+        };
+        for selector in [".a a", ".b a", ".c a", ".d a"] {
+            select(&mut native, selector).unwrap();
+        }
+        assert_eq!(native.nodes.len(), MAX_HTML_HANDLES);
+        let bytes = native.native_bytes;
+        let next = native.next;
+        assert!(parse(&mut native, "<p>x</p>".into()).is_err());
+        assert!(select(&mut native, ".e a").is_err());
+        assert_eq!(
+            select(&mut native, ".b a")
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .len(),
+            4096
+        );
+        assert_eq!(native.node_handles.len(), MAX_HTML_HANDLES);
+        assert_eq!(native.native_bytes, bytes);
+        assert_eq!(native.next, next);
+        native.clear("call");
+        assert!(native.node_handles.is_empty());
+        assert!(parse(&mut native, "<p>x</p>".into()).is_ok());
     }
 
     #[test]

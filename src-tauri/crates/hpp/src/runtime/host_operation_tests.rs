@@ -86,6 +86,7 @@ async fn binary_arguments_round_trip_through_sync_and_async_host_operations() {
         Default::default(),
         Default::default(),
         None,
+        env!("CARGO_PKG_VERSION").into(),
     )
     .await
     .unwrap();

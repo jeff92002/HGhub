@@ -20,6 +20,16 @@ struct Data {
     #[serde(default)]
     associations: BTreeMap<String, BTreeSet<String>>,
 }
+impl Data {
+    fn store_item(&mut self, k: String, plugin: &str, item: Value) -> &mut Value {
+        let entry = self.entries.entry(k).or_insert_with(|| json!({
+            "pluginId":plugin, "mediaId":item["id"], "favorite":false, "tracking":false, "updatedAt":now()
+        }));
+        entry["item"] = item;
+        entry
+    }
+}
+
 pub struct Library {
     path: PathBuf,
     data: Mutex<Data>,
@@ -72,25 +82,31 @@ impl Library {
             .data
             .lock()
             .map_err(|_| PluginError::internal("片庫鎖不可用"))?;
-        let mut data = lock.clone();
-        let out = match action {
-            "list" => json!(data.entries.values().collect::<Vec<_>>()),
-            "get" => data
-                .entries
-                .get(&key(&[ident(p, "pluginId")?, ident(p, "mediaId")?]))
-                .cloned()
-                .unwrap_or(Value::Null),
+        match action {
+            "list" => return Ok(Value::Array(lock.entries.values().cloned().collect())),
+            "get" => {
+                let k = key(&[ident(p, "pluginId")?, ident(p, "mediaId")?]);
+                return Ok(lock.entries.get(&k).cloned().unwrap_or(Value::Null));
+            }
+            "progress.get" => {
+                return Ok(lock.progress.get(&progress_key(p)?).cloned().unwrap_or(Value::Null));
+            }
             "sources.get" => {
                 let k = key(&[ident(p, "pluginId")?, ident(p, "mediaId")?]);
-                json!(data
+                return Ok(Value::Array(lock
                     .associations
                     .get(&k)
                     .into_iter()
                     .flatten()
                     .filter(|other| **other != k)
-                    .filter_map(|other| data.entries.get(other))
-                    .collect::<Vec<_>>())
+                    .filter_map(|other| lock.entries.get(other).cloned())
+                    .collect()));
             }
+            _ => {}
+        }
+        // Only writes need a rollback snapshot. A read locks and copies its result alone.
+        let mut data = lock.clone();
+        let out = match action {
             "sources.link" => {
                 // Validate the entire pair before changing either entry or its associations.
                 let pair = ["from", "to"].map(|side| -> Result<(String, &str, Value)> {
@@ -113,10 +129,7 @@ impl Library {
                     }
                 }
                 for (k, plugin, item) in [from, to] {
-                    let entry = data.entries.entry(k).or_insert_with(|| json!({
-                        "pluginId":plugin,"mediaId":item["id"],"favorite":false,"tracking":false,"updatedAt":now()
-                    }));
-                    entry["item"] = item;
+                    data.store_item(k, plugin, item);
                 }
                 for k in &group {
                     data.associations.insert(k.clone(), group.clone());
@@ -129,8 +142,7 @@ impl Library {
                     .map_err(|_| PluginError::invalid("片庫條目無效"))?;
                 let id = ident(&item, "id")?;
                 let k = key(&[plugin, id]);
-                let mut entry=data.entries.get(&k).cloned().unwrap_or_else(||json!({"pluginId":plugin,"mediaId":id,"favorite":false,"tracking":false,"updatedAt":now()}));
-                entry["item"] = item;
+                let entry = data.store_item(k, plugin, item);
                 entry["updatedAt"] = json!(now());
                 for f in ["favorite", "tracking"] {
                     if let Some(value) = flag(p, f)? {
@@ -145,8 +157,7 @@ impl Library {
                         .take(200)
                         .collect::<String>());
                 }
-                data.entries.insert(k, entry.clone());
-                entry
+                entry.clone()
             }
             "progress.set" => {
                 let plugin = ident(p, "pluginId")?;
@@ -172,20 +183,21 @@ impl Library {
                 if let Some(v) = p.get("durationSec") {
                     progress["durationSec"] = v.clone();
                 }
-                if let Some(e) = data.entries.get_mut(&k) {
-                    e["lastProgress"] = progress.clone();
-                    e["updatedAt"] = json!(now());
+                let entry = if let Some(item) = p.get("item") {
+                    let item = model::media_item(item.clone(), true)
+                        .map_err(|_| PluginError::invalid("片庫條目無效"))?;
+                    if ident(&item, "id")? != media {
+                        return Err(PluginError::invalid("播放進度與片庫條目不符"));
+                    }
+                    data.store_item(k, plugin, item)
                 } else {
-                    return Err(PluginError::invalid("請先保存片庫條目"));
-                }
+                    data.entries.get_mut(&k).ok_or_else(|| PluginError::invalid("請先保存片庫條目"))?
+                };
+                entry["lastProgress"] = progress.clone();
+                entry["updatedAt"] = progress["at"].clone();
                 data.progress.insert(progress_key(p)?, progress.clone());
                 progress
             }
-            "progress.get" => data
-                .progress
-                .get(&progress_key(p)?)
-                .cloned()
-                .unwrap_or(Value::Null),
             "history.clear" => {
                 data.progress.clear();
                 for e in data.entries.values_mut() {
@@ -214,10 +226,8 @@ impl Library {
             }
             _ => return Err(PluginError::new("UNSUPPORTED", "未知片庫操作")),
         };
-        if !matches!(action, "list" | "get" | "progress.get" | "sources.get") {
-            atomic_write(&self.path, &serde_json::to_vec(&data).unwrap())?;
-            *lock = data;
-        }
+        atomic_write(&self.path, &serde_json::to_vec(&data).unwrap())?;
+        *lock = data;
         Ok(out)
     }
 }

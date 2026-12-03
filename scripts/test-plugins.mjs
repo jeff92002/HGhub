@@ -487,6 +487,27 @@ try {
   await page.getByRole("heading", { name: "遠程插件集", exact: true }).waitFor();
   await page.getByRole("button", { name: "保存訂閲 · 遠程插件集", exact: true }).click();
   const refreshSubscription = page.getByRole("button", { name: "刷新訂閲 · 遠程插件集", exact: true });
+  // Deliver a completed native preview after the user cancels it.
+  const ready = Promise.withResolvers(), deliver = Promise.withResolvers();
+  const delayedRefresh = async route => {
+    const command = route.request().postDataJSON();
+    if (command.action !== "subscriptions.refresh") return route.fallback();
+    const reply = await dispatch(command);
+    ready.resolve(reply);
+    await deliver.promise;
+    await route.fulfill({contentType:"application/json", body:JSON.stringify(reply)});
+  };
+  const ipc = "**/__hpp_test_ipc";
+  await page.route(ipc, delayedRefresh);
+  await refreshSubscription.click();
+  const late = await ready.promise;
+  assert.ok(late.ok, JSON.stringify(late));
+  await page.getByRole("button", {name:"取消當前操作"}).click();
+  const discarded = page.waitForRequest(req => req.url().endsWith("/__hpp_test_ipc") &&
+    req.postDataJSON().action === "distribution.discard" && req.postDataJSON().params.token === late.value.token);
+  deliver.resolve();
+  await discarded;
+  await page.unroute(ipc, delayedRefresh);
   await refreshSubscription.click();
   // Refresh selects only new or changed entries; include the installed entry for this test.
   await page.getByRole("button", { name: "導入所選插件（2）", exact: true }).waitFor();

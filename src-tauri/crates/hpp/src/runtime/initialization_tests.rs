@@ -37,6 +37,7 @@ async fn dropping_initialization_stops_pending_and_running_factory() {
             logs.clone(),
             Default::default(),
             None,
+            env!("CARGO_PKG_VERSION").into(),
         ));
         tokio::time::timeout(Duration::from_secs(2), async {
             while logs.lock().unwrap().snapshot().is_empty() {

@@ -67,6 +67,7 @@ pub struct PluginInfo {
     pub revision: String,
 }
 pub struct PluginManager {
+    app_version: String,
     media_capabilities: Mutex<crate::capabilities::MediaCapabilities>,
     root: PathBuf,
     pub domain_guard: Arc<crate::domain_guard::DomainGuard>,
@@ -184,6 +185,7 @@ impl PluginManager {
             root.join("resolver-preferences.json"),
         )?;
         Ok(Self {
+            app_version: env!("CARGO_PKG_VERSION").into(),
             media_capabilities: Default::default(),
             root,
             domain_guard,
@@ -200,6 +202,11 @@ impl PluginManager {
             sessions: Default::default(),
             library,
         })
+    }
+    /// Supply the embedding application's version before initializing plugins.
+    pub fn with_app_version(mut self, version: String) -> Self {
+        self.app_version = version;
+        self
     }
     pub fn with_web_login(mut self, provider: Arc<dyn crate::web_login::WebLoginProvider>) -> Self {
         self.web_login = Some(provider);
@@ -394,6 +401,7 @@ impl PluginManager {
                 p.logs.clone(),
                 self.media_capabilities.lock().unwrap().clone(),
                 self.web_login.clone(),
+                self.app_version.clone(),
             )
         };
         let mut w = spawn(p.entry.endpoint.clone()).await?;
@@ -538,6 +546,9 @@ impl PluginManager {
         )
         .await
     }
+    pub(crate) async fn revise_code(&self, code: String, revision: &str) -> Result<PluginInfo> {
+        self.install_code(code, None, None, None, false, None, Some(revision), false, None).await
+    }
     async fn install_code(
         &self,
         code: String,
@@ -568,7 +579,8 @@ impl PluginManager {
         let mut endpoint = Value::Null;
         let mut was_enabled = true;
         let mut previous = None;
-        let replaces_generation = expected_revision.is_none() || restoring;
+        // User-supplied code starts a new baseline even when its import checks a revision.
+        let replaces_generation = expected_revision.is_none() || expected_identity.is_none() || restoring;
         let mut generation = uuid::Uuid::new_v4().to_string();
         if let Some(p) = &existing {
             let p = p.lock().await;

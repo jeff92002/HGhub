@@ -416,6 +416,7 @@ impl Engine {
         endpoint: &Value,
         media: &crate::capabilities::MediaCapabilities,
         web_login: bool,
+        app_version: &str,
     ) -> Result<Vec<String>> {
         let deadline = Instant::now() + Duration::from_secs(5);
         *self.initialization_deadline.borrow_mut() = Some(deadline);
@@ -433,7 +434,7 @@ impl Engine {
                     .restore(&ctx)?;
                 let p: rquickjs::Promise = install.call((
                     factory,
-                    json!({"meta":meta,"settings":settings,"endpoint":endpoint,"media":media,"webLogin":web_login})
+                    json!({"meta":meta,"settings":settings,"endpoint":endpoint,"media":media,"webLogin":web_login,"appVersion":app_version})
                         .to_string(),
                 ))?;
                 Ok(Persistent::save(&ctx, p))
@@ -585,6 +586,7 @@ impl Worker {
         logs: Logs,
         media: crate::capabilities::MediaCapabilities,
         web_login: Option<Arc<dyn WebLoginProvider>>,
+        app_version: String,
     ) -> Result<Self> {
         let (sender, mut receiver) = mpsc::channel::<Command>(40);
         let (ready_tx, ready_rx) = oneshot::channel();
@@ -628,6 +630,7 @@ impl Worker {
                         &endpoint,
                         &thread_media,
                         web_login.is_some(),
+                        &app_version,
                     )?;
                     Ok::<_, PluginError>((e, methods))
                 };

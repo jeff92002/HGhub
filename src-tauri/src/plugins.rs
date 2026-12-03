@@ -99,6 +99,7 @@ impl PluginHost {
         .ready
         .get_or_try_init(|| async {
             let manager = PluginManager::open(self.dir.clone())?
+                .with_app_version(app.package_info().version.to_string())
                 .with_document_reader(Arc::new(PickedDocuments(app.clone())));
             #[cfg(target_os = "windows")]
             let manager = match crate::windows_login::WindowsLogin::detect(manager.domain_guard.clone()) {

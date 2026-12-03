@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-const bundle = await build({ entryPoints: ['src/plugins/nextEpisode.ts'], bundle: true, write: false, format: 'esm', platform: 'node' });
-const { NextEpisode } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
+const bundle = await build({ stdin: {contents: 'export * from "./src/plugins/nextEpisode"; export * from "./src/plugins/episodePage";', resolveDir: process.cwd()}, bundle: true, write: false, format: 'esm', platform: 'node' });
+const { NextEpisode, appendEpisodePage } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 const media = id => ({ sessionId: id, playback: {}, choices: {} });
 let now = 1000, calls = 0, warm = [], released = [], cancelled = [];
@@ -27,7 +27,7 @@ const duringActivation = new NextEpisode({ prepare: async () => media('activatin
 duringActivation.offer('a', {});
 const adoption = duringActivation.take('a'); await Promise.resolve(); await Promise.resolve();
 duringActivation.clear(); activation.resolve();
-assert.equal(await adoption, undefined); assert.ok(released.includes('activating'));
+assert.equal(await adoption, undefined); assert.equal(released.filter(id => id === 'activating').length, 1, 'release the cancelled session exactly once');
 
 let warmCalls = 0, warmSignal;
 const warmGate = deferred();
@@ -44,3 +44,44 @@ for (let i = 0; i < 6; i++) {
 assert.equal(warmCalls, 3, 'interrupted warmups have a bounded retry budget');
 interrupted.clear(); assert.equal(warmSignal.aborted, true);
 console.log('Next episode: reuse, expiry, cancellation during preparation/activation/warmup and bounded retries passed.');
+
+const episodes = (...ids) => ids.map(id => ({ id }));
+const firstPage = {id: 'season', episodes: episodes('a', 'b'), next: 'two'};
+const pageTwo = {items: episodes('b', 'c', 'c', 'd'), next: 'three'};
+const merged = appendEpisodePage(firstPage, 'two', pageTwo);
+assert.deepEqual(merged.episodes, episodes('a', 'b', 'c', 'd'));
+assert.deepEqual(firstPage.episodes, episodes('a', 'b'), 'the input snapshot stays unchanged');
+assert.equal(appendEpisodePage(merged, 'two', pageTwo), merged, 'a late prefetch cannot apply the same cursor twice');
+assert.equal(appendEpisodePage(merged, 'three', {items: [], next: 'three'}).next, null, 'a repeated cursor ends pagination');
+assert.deepEqual(appendEpisodePage(merged, 'three', {items: [], next: 'four'}).next, 'four');
+for (const items of [episodes('b', 'c'), episodes('c', 'e'), []]) {
+  const cycle = appendEpisodePage(merged, 'three', {items, next: 'two'});
+  assert.equal(cycle.next, null, 'A → B → A must stop even when B returns new episodes');
+  assert.deepEqual(cycle.episodes.map(ep => ep.id), [...new Set([...merged.episodes, ...items].map(ep => ep.id))]);
+  assert.equal(appendEpisodePage(cycle, 'two', pageTwo), cycle, 'a stale response cannot reopen a finished chain');
+}
+const independent = appendEpisodePage({...firstPage, next: 'three'}, 'three', {items: [], next: 'two'});
+assert.equal(independent.next, 'two', 'a fresh detail response may reuse cursors from a previous chain');
+console.log('Episode pages: duplicate IDs, replayed responses, repeated cursors and empty pages passed.');
+
+if (process.argv.includes('--benchmark-pages')) {
+  // The v0.0.23 manual-load path scanned the entire existing episode list for each new episode.
+  const baseline = (list, cursor, page) => ({ ...list, next: page.next,
+    episodes: [...list.episodes, ...page.items.filter(e => !list.episodes.some(old => old.id === e.id))] });
+  for (const count of [50, 1000, 10000]) {
+    const rows = Array.from({length: count + 100}, (_, i) => ({id: String(i), index: i + 1}));
+    const list = {id: 'series', episodes: rows.slice(0, count), next: 'more'};
+    const input = {items: rows.slice(count), next: null};
+    assert.deepEqual(baseline(list, 'more', input), appendEpisodePage(list, 'more', input));
+    const times = [[], []], rounds = 11, repeat = 20, methods = [baseline, appendEpisodePage];
+    for (let round = -2; round < rounds; round++) {
+      for (const index of round % 2 === 0 ? [0, 1] : [1, 0]) {
+        const start = performance.now();
+        for (let j = 0; j < repeat; j++) assert.equal(methods[index](list, 'more', input).episodes.length, count + 100);
+        if (round >= 0) times[index].push((performance.now() - start) / repeat);
+      }
+    }
+    const [before, after] = times.map(values => values.sort((a, b) => a - b)[Math.floor(rounds / 2)]);
+    console.log(`Merge ${count} + 100 episodes, median ms: ${before.toFixed(3)} before, ${after.toFixed(3)} after (${(before / after).toFixed(1)}x)`);
+  }
+}

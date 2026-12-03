@@ -72,9 +72,7 @@ pub fn bind_security(dir: &Path) {
 pub fn set_strict_security(strict: bool) -> Result<(), String> {
     let file = SECURITY_FILE.write().map_err(|_| "安全設定鎖失敗")?;
     let path = file.as_ref().ok_or("安全設定尚未初始化")?;
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, json!({ "strict": strict }).to_string())
-        .and_then(|_| std::fs::rename(&temp, path))
+    crate::store::replace_file(path, json!({ "strict": strict }).to_string().as_bytes())
         .map_err(|_| "無法保存安全設定，請檢查應用資料目錄")?;
     STRICT.store(strict, Ordering::Relaxed);
     Ok(())

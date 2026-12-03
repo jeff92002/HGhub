@@ -238,6 +238,59 @@ fn rejected_library_writes_preserve_memory_and_disk() {
 }
 
 #[test]
+fn progress_can_create_and_refresh_its_item_in_one_transaction() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.json");
+    let lib = Library::open(path.clone()).unwrap();
+    let mut args = json!({"pluginId":"a","mediaId":"one","episodeId":"first","positionSec":3,
+                          "item":{"id":"one","title":"Film"}});
+    let mut wrong = args.clone();
+    wrong["item"]["id"] = json!("other");
+    assert!(lib.operation("progress.set", &wrong).is_err());
+    assert!(!path.exists(), "invalid first play must create neither item nor progress");
+    lib.operation("progress.set", &args).unwrap();
+    let entry = lib.operation("get", &args).unwrap();
+    assert_eq!(entry["favorite"], false);
+    assert_eq!(entry["item"]["title"], "Film");
+    assert_eq!(entry["lastProgress"], lib.operation("progress.get", &args).unwrap());
+
+    lib.operation("put", &json!({"pluginId":"a","item":args["item"],"favorite":true,"tracking":true})).unwrap();
+    args["item"]["title"] = json!("Updated");
+    args["positionSec"] = json!(6);
+    lib.operation("progress.set", &args).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    args["positionSec"] = json!(-1);
+    args["item"]["title"] = json!("Rejected");
+    assert!(lib.operation("progress.set", &args).is_err());
+    assert_eq!(before, std::fs::read(&path).unwrap());
+    let stored = Library::open(path).unwrap().operation("get", &args).unwrap();
+    assert_eq!(stored["favorite"], true);
+    assert_eq!(stored["tracking"], true);
+    assert_eq!(stored["item"]["title"], "Updated");
+    assert_eq!(stored["lastProgress"]["positionSec"], 6);
+}
+
+#[test]
+fn detail_keeps_valid_playlists_and_isolates_bad_labels_or_cursors() {
+    let long_label = "📺".repeat(202);
+    let detail = model::validate_result("media.getDetail", json!({
+        "id":"movie", "title":"Movie", "related":[{"id":"other","title":"More"}],
+        "playlists":[
+            {"id":"main","label":long_label,"next":null,"episodes":[{"id":"one","index":1}]},
+            {"id":"broken-label","label":{"zh":"主線"},"episodes":[]},
+            {"id":"broken-cursor","next":42,"episodes":[]},
+            {"id":"dub","label":"配音","kind":"dub","next":"page-2","episodes":[]}
+        ]
+    }), false).unwrap();
+    let lists = detail["playlists"].as_array().unwrap();
+    assert_eq!(lists.len(), 2);
+    assert_eq!(lists[0]["label"], "📺".repeat(200));
+    assert_eq!(lists[0]["episodes"][0]["id"], "one");
+    assert_eq!(lists[1]["next"], "page-2");
+    assert_eq!(detail["related"][0]["title"], "More");
+}
+
+#[test]
 fn structured_content_discards_bad_rows_and_unknown_fields() {
     let sections=model::validate_result("home.getSections",json!({"items":[{"id":"row","layout":"row","items":[{"id":"a","title":"Valid","year":2026,"unknown":true},{"id":"b","title":"Bad","year":{}}],"unknown":true},{"id":"bad","layout":"markup","items":[]}],"next":"cursor","unknown":true}),false).unwrap();
     assert_eq!(sections["items"].as_array().unwrap().len(), 1);

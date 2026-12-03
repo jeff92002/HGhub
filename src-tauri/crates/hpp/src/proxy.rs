@@ -5,7 +5,6 @@
 
 use once_cell::sync::Lazy;
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
@@ -108,10 +107,8 @@ impl State {
             self.config.url.clone()
         };
         let path = self.path.as_ref().ok_or("代理設定尚未初始化")?;
-        write_atomic(
-            path,
-            &json!({"mode": mode.as_str(), "url": url}).to_string(),
-        )?;
+        crate::store::replace_file(path, json!({"mode": mode.as_str(), "url": url}).to_string().as_bytes())
+            .map_err(|_| "代理設定保存失敗，已保留原設定")?;
         self.config = Config { mode, url };
         Ok(())
     }
@@ -318,35 +315,6 @@ pub fn normalize_proxy(raw: &str) -> Result<String, String> {
     let normalized = format!("{}://{auth}{host}{port}", parsed.scheme());
     reqwest::Proxy::all(&normalized).map_err(|_| "代理設定無效（已隱藏原始值）")?;
     Ok(normalized)
-}
-
-fn write_atomic(path: &Path, text: &str) -> Result<(), String> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let temp = path.with_extension(format!(
-        "json.{}.{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    let write = || -> std::io::Result<()> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temp, path)
-    };
-    if write().is_err() {
-        let _ = std::fs::remove_file(&temp);
-        return Err("代理設定保存失敗，已保留原設定".into());
-    }
-    Ok(())
 }
 
 #[cfg(test)]

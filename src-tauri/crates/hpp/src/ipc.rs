@@ -141,6 +141,7 @@ pub async fn dispatch(
                 .await?
         ),
         "restore" => json!(manager.restore_previous(text(p, "id")?).await?),
+        "import.revise" => json!(manager.revise_code(text(p, "code")?.into(), text(p, "revision")?).await?),
         "import" => json!(
             manager
                 .import_code_mode(

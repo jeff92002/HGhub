@@ -259,15 +259,15 @@ pub fn url(raw: &str, allow_http: bool, external: bool) -> Result<()> {
     Ok(())
 }
 pub(crate) fn object(v: Value) -> Result<Map<String, Value>> {
-    v.as_object()
-        .cloned()
-        .ok_or_else(|| PluginError::internal("插件返回值必須為對象"))
+    match v {
+        Value::Object(o) => Ok(o),
+        _ => Err(PluginError::internal("插件返回值必須為對象")),
+    }
 }
-pub(crate) fn required(o: &Map<String, Value>, key: &str) -> Result<String> {
+pub(crate) fn required<'a>(o: &'a Map<String, Value>, key: &str) -> Result<&'a str> {
     o.get(key)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .map(String::from)
         .ok_or_else(|| PluginError::internal(format!("返回值缺少 {key}")))
 }
 pub(crate) fn id(o: &Map<String, Value>, key: &str) -> Result<()> {
@@ -282,10 +282,14 @@ pub(crate) fn keep(o: &mut Map<String, Value>, keys: &[&str]) {
 }
 pub(crate) fn text(o: &mut Map<String, Value>, key: &str, max: usize) -> Result<()> {
     if let Some(v) = o.get_mut(key) {
-        let s = v
-            .as_str()
-            .ok_or_else(|| PluginError::internal(format!("{key} 必須為文本")))?;
-        *v = Value::String(s.chars().take(max).collect());
+        let Value::String(s) = v else {
+            return Err(PluginError::internal(format!("{key} 必須為文本")));
+        };
+        if s.len() > max {
+            if let Some((end, _)) = s.char_indices().nth(max) {
+                s.truncate(end);
+            }
+        }
     }
     Ok(())
 }
@@ -430,12 +434,27 @@ pub fn resource(v: Value, http: bool) -> Result<Value> {
         return Ok(v);
     }
     let mut o = object(v)?;
-    url(&required(&o, "url")?, http, false)?;
+    url(required(&o, "url")?, http, false)?;
     keep(
         &mut o,
         &["url", "headers", "redirectHeaders", "transform"],
     );
     Ok(Value::Object(o))
+}
+fn playlist(v: Value, http: bool) -> Result<Value> {
+    let mut p = object(v)?;
+    id(&p, "id")?;
+    text(&mut p, "label", 200)?;
+    if p.get("next").is_some_and(|v| !v.is_null() && !v.is_string()) {
+        return Err(PluginError::internal("next 必須為字符串或 null"));
+    }
+    if p.get("kind").is_some_and(|v| !matches!(v.as_str(), Some("main" | "dub" | "extra" | "other"))) {
+        return Err(PluginError::internal("播放列表 kind 無效"));
+    }
+    let episodes = list(p.remove("episodes").unwrap_or(Value::Null), 5000, |v| episode(v, http))?;
+    p.insert("episodes".into(), episodes);
+    keep(&mut p, &["id", "label", "kind", "episodes", "next"]);
+    Ok(Value::Object(p))
 }
 fn episode(v: Value, http: bool) -> Result<Value> {
     let mut o = object(v)?;
@@ -490,16 +509,10 @@ fn episode(v: Value, http: bool) -> Result<Value> {
     Ok(Value::Object(o))
 }
 fn list<F: Fn(Value) -> Result<Value>>(v: Value, max: usize, f: F) -> Result<Value> {
-    let a = v
-        .as_array()
-        .ok_or_else(|| PluginError::internal("返回值應為數組"))?;
-    Ok(Value::Array(
-        a.iter()
-            .take(max)
-            .cloned()
-            .filter_map(|v| f(v).ok())
-            .collect(),
-    ))
+    let Value::Array(items) = v else {
+        return Err(PluginError::internal("返回值應為數組"));
+    };
+    Ok(Value::Array(items.into_iter().take(max).filter_map(|v| f(v).ok()).collect()))
 }
 pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
     let mut o = object(v)?;
@@ -513,9 +526,9 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
         let is_media = kind == "media";
         let raw_url = required(&s, "url")?;
         if kind == "external" {
-            s.insert("url".into(), Value::String(external_url(&raw_url)?.canonical));
+            s.insert("url".into(), Value::String(external_url(raw_url)?.canonical));
         } else {
-            url(&raw_url, http, false)?;
+            url(raw_url, http, false)?;
         }
         if is_media
             && !matches!(
@@ -612,7 +625,7 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
             "subtitles".into(),
             list(v, 32, |v| {
                 let mut s = object(v)?;
-                url(&required(&s, "url")?, http, false)?;
+                url(required(&s, "url")?, http, false)?;
                 if !matches!(
                     s.get("format").and_then(Value::as_str),
                     Some("vtt" | "srt" | "ass")
@@ -662,23 +675,19 @@ pub(crate) fn validate_result_with_warnings(
     }
     match method {
         "media.getDetail" => {
-            let mut o = object(v.clone())?;
-            let playlists = list(o.remove("playlists").unwrap_or(Value::Null), 20, |v| {
-                let mut p = object(v)?;
-                id(&p, "id")?;
-                let eps = list(p.remove("episodes").unwrap_or(Value::Null), 5000, |v| {
-                    episode(v, http)
-                })?;
-                p.insert("episodes".into(), eps);
-                keep(&mut p, &["id", "label", "kind", "episodes", "next"]);
-                Ok(Value::Object(p))
-            })?;
+            let mut o = object(v)?;
+            let playlists = crate::content::rows(
+                o.remove("playlists").unwrap_or(Value::Null), 20, "playlists", warnings,
+                |v, _| playlist(v, http),
+            )?;
             if playlists.as_array().is_none_or(Vec::is_empty) {
                 return Err(PluginError::internal("詳情缺少合法播放列表"));
             }
-            let mut item = object(media_item(v, http)?)?;
+            let [seasons, related, interaction, people, trailers] =
+                ["seasons", "related", "interaction", "people", "trailers"].map(|k| o.remove(k));
+            let mut item = object(media_item(Value::Object(o), http)?)?;
             item.insert("playlists".into(), playlists);
-            if let Some(v) = o.remove("seasons") {
+            if let Some(v) = seasons {
                 item.insert(
                     "seasons".into(),
                     list(v, 100, |v| {
@@ -693,14 +702,14 @@ pub(crate) fn validate_result_with_warnings(
                     })?,
                 );
             }
-            if let Some(v) = o.remove("related") {
+            if let Some(v) = related {
                 item.insert("related".into(), list(v, 100, |v| media_item(v, http))?);
             }
-            if let Some(v) = o.remove("interaction") {
+            if let Some(v) = interaction {
                 item.insert("interaction".into(), crate::content::interaction(v)?);
             }
-            for k in ["people", "trailers"] {
-                if let Some(v) = o.remove(k) {
+            for (k, field) in [("people", people), ("trailers", trailers)] {
+                if let Some(v) = field {
                     item.insert(k.into(), v);
                 }
             }
@@ -733,8 +742,8 @@ pub(crate) fn validate_result_with_warnings(
                 let mut o = object(v)?;
                 id(&o, "id")?;
                 let raw = required(&o, "url")?;
-                url(&raw, http, false)?;
-                let u = url::Url::parse(&raw).unwrap();
+                url(raw, http, false)?;
+                let u = url::Url::parse(raw).unwrap();
                 if u.path() != "/" || u.query().is_some() || u.fragment().is_some() {
                     return Err(PluginError::internal("線路必須為純 origin"));
                 }

@@ -14,7 +14,7 @@ export async function testWatchExperience({ page, browser, dispatch, base, ui, r
         search:{search(){return {items:[item(0)],next:null};}},
         catalog:{getCategories(){return [{id:"short",label:"短劇"}];},list(){return {items:[item(0),item(1)],next:null};}},
         home:{getSections(){return {items:[{id:"featured",title:"精選作品",layout:"row",items:[item(0),item(1)]}],next:null};}},
-        media:{getDetail({id}){return {...item(Number(id.split("-")[1])),playlists:[{id:"main",label:"正片",episodes}]};},resolvePlayback(){return {streams:[{url:${JSON.stringify(base)}+"/clip.mp4",format:"progressive",label:"原畫"}]};}}};};`;
+        media:{getDetail({id}){return {...item(Number(id.split("-")[1])),playlists:[{id:"main",label:"正片",episodes}]};},resolvePlayback({episodeId}){if(episodeId==="episode-3")return {streams:[{kind:"external",url:"https://example.org/watch/3"}]};return {streams:[{url:${JSON.stringify(base)}+"/clip.mp4",format:"progressive",label:"原畫"}]};}}};};`;
   const imported = await dispatch({ action: "import", params: { code } });
   assert(imported.ok, JSON.stringify(imported));
   const errors = [];
@@ -48,7 +48,7 @@ export async function testWatchExperience({ page, browser, dispatch, base, ui, r
   await button(page, "作品詳情").click();
   await start(page);
   assert.equal(await page.locator("video").getAttribute("src"), src, "preview session survives entry to full playback");
-  assert.equal(await page.locator(".win-titlebar,.win-rail").count(), 0);
+  await page.waitForFunction(() => !document.querySelector(".win-titlebar,.win-rail"));
   const full = await page.locator(".win-main").boundingBox();
   assert.deepEqual(full, { x: 0, y: 0, width: 1180, height: 820 });
   await page.locator("video").hover();
@@ -118,12 +118,30 @@ export async function testWatchExperience({ page, browser, dispatch, base, ui, r
   await details(page).screenshot({path:join(output,"category-episodes.png"),animations:"disabled"});
   await categoryEpisode.click();
   await page.waitForFunction(()=>document.querySelector(".mode-full video")?.currentTime>0.15);
-  await button(page, "返回").click();
+  const writes = [], itemWrites = [];
+  const captureProgress = request => {
+    if (!request.url().endsWith("/__hpp_test_ipc") || request.method() !== "POST") return;
+    const {action, params} = request.postDataJSON();
+    if (action === "library.progress.set") writes.push(params.episodeId);
+    if (action === "library.put") itemWrites.push(params.item?.id);
+  };
+  page.on("request", captureProgress);
+  await page.locator(".mode-full video").hover();
+  await picker.click();
+  await button(page, "第3集").click();
+  await button(page, "確認打開").waitFor();
+  await button(page, "取消").click();
+  await page.keyboard.press("Escape");
+  if (await page.locator(".mode-full").count()) await button(page, "返回").click();
   await page.locator(".hg-group").first().waitFor();
   await page.getByRole("navigation", { name: "主導航" }).getByRole("button", { name: "搜尋", exact: true }).click();
   await page.getByRole("textbox", { name: "搜尋所有插件" }).fill("城市");
   await page.getByRole("textbox", { name: "搜尋所有插件" }).press("Enter");
   await page.locator(".legacy-search-poster").first().click();
+  page.off("request", captureProgress);
+  assert(writes.includes("episode-2"), "the episode that actually played keeps its progress");
+  assert.deepEqual(itemWrites, [], "saving playback writes the item and progress in a single host request");
+  assert(!writes.includes("episode-3"), "a cancelled external handoff must not inherit the previous episode position");
   await details(page).waitFor();
   assert.equal(await page.locator("video:visible").count(), 0, "search opens details without autoplay");
   await button(details(page), "本地收藏").click();

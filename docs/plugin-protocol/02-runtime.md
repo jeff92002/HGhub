@@ -192,7 +192,7 @@ method(params: object, ctx: CallContext): T | Promise<T>
 | `hg.storage` | 5 MiB / 插件；键 ≤ 256 字节；单值 ≤ 256 KiB | 协议固定上限，不与 HTTP/媒体缓存共享 |
 | 日志 | 每分钟 240 行；单行 ≤ 2 KiB；每插件保留最近 2000 行 | HGhub 默认 |
 
-模块与工厂初始化的截止时间覆盖剩余的 Promise 工作。调用结束后，宿主取消关联操作；仍有失去调用归属的 JavaScript 工作时重建运行时。HTML 在解析前按输入、标记及属性估算原生内存，占用与节点句柄合并计费。
+模块与工厂初始化的截止时间覆盖剩余的 Promise 工作。调用结束后，宿主取消关联操作；仍有失去调用归属的 JavaScript 工作时重建运行时。HTML 文档按输入的 UTF-8 字节数加上每份文档 64 KiB 计费，每个节点句柄另计 128 字节。
 
 网络相关限额见 [03 §3](03-host-rules.md) 与 [04 §2](04-host-api.md)。
 

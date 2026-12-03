@@ -162,7 +162,7 @@
       return current || "";
     },
     async install(factory, config){
-      const {meta,settings,endpoint,media,webLogin}=parseJSON(config), log={};
+      const {meta,settings,endpoint,media,webLogin,appVersion}=parseJSON(config), log={};
       for(const level of ["debug","info","warn","error"])log[level]=(...args)=>sync("log",{level,text:args.map(v=>v instanceof Uint8Array?`Uint8Array(${v.length})`:typeof v==="string"?v:(()=>{try{return stringify(v);}catch{return String(v);}})()).join(" ")});
       const codec={
         base64Encode:(data,options={})=>sync("codec.base64Encode",{data,...options}),base64Decode:text=>sync("codec.base64Decode",{text}),
@@ -170,7 +170,7 @@
         utf8Encode:text=>sync("codec.utf8Encode",{text}),utf8Decode:data=>sync("codec.decodeText",{data,charset:"utf-8"}),decodeText:(data,charset)=>sync("codec.decodeText",{data,charset})
       };
       const crypto={digest:(algorithm,data)=>sync("crypto.digest",{algorithm,data}),hmac:(algorithm,key,data)=>sync("crypto.hmac",{algorithm,key,data}),aesEncrypt:(params,data)=>sync("crypto.aesEncrypt",{...params,data}),aesDecrypt:(params,data)=>sync("crypto.aesDecrypt",{...params,data}),rsaEncrypt:(params,data)=>sync("crypto.rsaEncrypt",{...params,data}),randomBytes:length=>sync("crypto.randomBytes",{length}),randomUUID:()=>sync("crypto.randomUUID",{})};
-      const hg={PluginError,env:deepFreeze(configEnv(meta,media,webLogin)),endpoint:Object.freeze({current:deepFreeze(endpoint),url(path){if(!endpoint)throw new PluginError("UNSUPPORTED","當前尚無站點線路");const u=new URL(path,endpoint.url);if(!path.startsWith("/")||path.startsWith("//")||u.origin!==endpoint.url)throw new PluginError("INVALID_ARGUMENT","路徑必須位於當前 origin");return u.href;}}),settings:Object.freeze({get:key=>Object.hasOwn(settings,key)?structuredClone(settings[key]):undefined,getAll:()=>structuredClone(settings)}),log,codec,crypto,
+      const hg={PluginError,env:deepFreeze(configEnv(meta,media,webLogin,appVersion)),endpoint:Object.freeze({current:deepFreeze(endpoint),url(path){if(!endpoint)throw new PluginError("UNSUPPORTED","當前尚無站點線路");const u=new URL(path,endpoint.url);if(!path.startsWith("/")||path.startsWith("//")||u.origin!==endpoint.url)throw new PluginError("INVALID_ARGUMENT","路徑必須位於當前 origin");return u.href;}}),settings:Object.freeze({get:key=>Object.hasOwn(settings,key)?structuredClone(settings[key]):undefined,getAll:()=>structuredClone(settings)}),log,codec,crypto,
         http:{fetch(req){const{signal,...params}=req;return host("http",params,signal);}},
         ...(webLogin ? {webview:Object.freeze({open:params=>host("webview.open",params)})} : {}),
         cookies:Object.fromEntries(["get","set","clear"].map(op=>[op,params=>host("cookies."+op,params||{})])),
@@ -224,7 +224,7 @@
     dispose(){for(const id of [...scopes.keys()])clean(id);current=null;if(typeof plugin?.dispose==="function")plugin.dispose();},
     pack,unpack
   };
-  function configEnv(meta,media,webLogin){return {protocol:"1.0.0-dev",app:{name:"HGhub",version:"0.0.1"},plugin:{id:meta.id,version:meta.version},platform:sync("env",{}).platform,locale:"zh-HK",features:webLogin?["charset.legacy","webview"]:["charset.legacy"],media};}
+  function configEnv(meta,media,webLogin,appVersion){return {protocol:"1.0.0-dev",app:{name:"HGhub",version:appVersion},plugin:{id:meta.id,version:meta.version},platform:sync("env",{}).platform,locale:"zh-HK",features:webLogin?["charset.legacy","webview"]:["charset.legacy"],media};}
   function structuredClone(v){return unpack(pack(v));}
   Object.assign(globalThis,{AbortSignal,AbortController,TextEncoder,TextDecoder,URL,URLSearchParams,setTimeout,clearTimeout,structuredClone,
     queueMicrotask:fn=>Promise.resolve().then(fn),

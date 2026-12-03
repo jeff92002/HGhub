@@ -70,23 +70,23 @@ pub(crate) fn interaction(v: Value) -> Result<Value> {
     keep(&mut o, &["liked", "favorited", "likedEpisodeIds"]);
     Ok(Value::Object(o))
 }
-fn rows(
+pub(crate) fn rows(
     v: Value,
     max: usize,
     path: &str,
     warnings: &mut Vec<String>,
     mut parse: impl FnMut(Value, &mut Vec<String>) -> Result<Value>,
 ) -> Result<Value> {
-    let a = v
-        .as_array()
-        .ok_or_else(|| PluginError::internal(format!("{path}: 必須為數組")))?;
+    let Value::Array(a) = v else {
+        return Err(PluginError::internal(format!("{path}: 必須為數組")));
+    };
     if a.len() > max {
         warnings.push(format!("{path}: 超量條目已丟棄"));
     }
     let mut out = Vec::new();
     let mut ids = std::collections::HashSet::new();
-    for (i, v) in a.iter().take(max).enumerate() {
-        match parse(v.clone(), warnings) {
+    for (i, v) in a.into_iter().take(max).enumerate() {
+        match parse(v, warnings) {
             Ok(v) if v.get("id").is_none() || ids.insert(v["id"].to_string()) => out.push(v),
             Ok(_) => warnings.push(format!("{path}[{i}].id: 重複條目已丟棄")),
             Err(e) => warnings.push(format!("{path}[{i}]: {}", e.message)),

@@ -3,6 +3,7 @@ import { useHost, type LibraryEntry, type LocalProgress } from "./HostContext";
 import { pluginError, type InstalledPlugin } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
 import type { Episode, MediaDetail, MediaItem, Page } from "./protocol";
+import { appendEpisodePage } from "./episodePage";
 import { Notice } from "./BrowsePages";
 import { matchedSourceEpisode, metadataCompatible, sourceEpisodes, sourceScore, type SourceCandidate, type SourceStart } from "./sourceMatching";
 
@@ -80,11 +81,8 @@ export default function SourceSwitcher({ plugin, detail, previousEpisode, getPos
     const n = targetEpoch.current; setBusy(true); setError("");
     try {
       const result = await request<Page<Episode>>("call", { id: chosen.pluginId, method: "media.listEpisodes", args: { mediaId: target!.id, playlistId, cursor, limit: 100 } });
-      if (n === targetEpoch.current) setTarget(old => old && ({ ...old, playlists: old.playlists.map(p => {
-        if (p.id !== playlistId) return p;
-        const ids = new Set(p.episodes.map(e => e.id));
-        return { ...p, next: result.next === cursor ? null : result.next, episodes: [...p.episodes, ...result.items.filter(e => { if (ids.has(e.id)) return false; ids.add(e.id); return true; })] };
-      }) }));
+      if (n === targetEpoch.current) setTarget(old => old && ({ ...old, playlists: old.playlists.map(p =>
+        p.id === playlistId ? appendEpisodePage(p, cursor, result) : p) }));
     } catch (e) { if (n === targetEpoch.current) setError(pluginError(e)); }
     finally { if (n === targetEpoch.current) setBusy(false); }
   };

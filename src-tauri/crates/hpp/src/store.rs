@@ -75,25 +75,28 @@ pub fn atomic_write(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    replace_file(path, bytes).map_err(Into::into)
+}
+
+/// Replace a file in an existing directory. Settings must fail if that directory disappeared.
+pub(crate) fn replace_file(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
     let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| {
-        use std::io::Write;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut f = options.open(&temp)?;
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        std::fs::rename(&temp, path)
-    })();
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp)?;
+    let write = file.write_all(bytes).and_then(|_| file.sync_all());
+    drop(file);
+    let result = write.and_then(|_| std::fs::rename(&temp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
-    result.map_err(Into::into)
+    result
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entry {
@@ -133,22 +136,28 @@ impl Store {
             .data
             .lock()
             .map_err(|_| PluginError::internal("存儲鎖不可用"))?;
-        let mut next = lock.clone();
-        next.retain(|_, e| e.expires.is_none_or(|t| t > now()));
-        let mut modified = false;
-        let result = match op {
-            "get" => {
-                let mut result = BTreeMap::new();
-                result.insert("found".into(), Transfer::Bool(next.contains_key(key)));
-                if let Some(e) = next.get(key) {
-                    result.insert("value".into(), e.value.clone());
-                }
-                Transfer::Object(result)
+        let current_time = now();
+        let live = |entry: &Entry| entry.expires.is_none_or(|end| end > current_time);
+        if op == "get" {
+            let entry = lock.get(key).filter(|e| live(e));
+            let mut result = BTreeMap::from([("found".into(), Transfer::Bool(entry.is_some()))]);
+            if let Some(entry) = entry {
+                result.insert("value".into(), entry.value.clone());
             }
-            "keys" => Transfer::from_json(serde_json::json!(next
-                .keys()
-                .filter(|s| s.starts_with(args["prefix"].as_str().unwrap_or("")))
-                .collect::<Vec<_>>())),
+            return Ok(Transfer::Object(result));
+        }
+        if op == "keys" {
+            let prefix = args["prefix"].as_str().unwrap_or("");
+            let keys = lock.range(prefix.to_owned()..)
+                .take_while(|(key, _)| key.starts_with(prefix))
+                .filter(|(_, entry)| live(entry))
+                .map(|(key, _)| Transfer::String(key.clone()))
+                .collect();
+            return Ok(Transfer::Array(keys));
+        }
+        let mut next = lock.clone();
+        next.retain(|_, entry| live(entry));
+        match op {
             "set" => {
                 let value = p
                     .field("value")
@@ -179,30 +188,18 @@ impl Store {
                 if usage > 5 * 1024 * 1024 {
                     return Err(PluginError::new("STORAGE_FULL", "插件持久存儲已滿"));
                 }
-                modified = true;
-                Transfer::Null
             }
-            "delete" => {
-                next.remove(key);
-                modified = true;
-                Transfer::Null
-            }
-            "clear" => {
-                next.clear();
-                modified = true;
-                Transfer::Null
-            }
+            "delete" => { next.remove(key); }
+            "clear" => next.clear(),
             _ => return Err(PluginError::invalid("未知存儲操作")),
-        };
-        if modified {
-            let _write = self.persistence.begin_write()?;
-            atomic_write(
-                &self.path,
-                &serde_json::to_vec(&next).map_err(|_| PluginError::internal("無法序列化存儲"))?,
-            )?;
-            *lock = next;
         }
-        Ok(result)
+        let _write = self.persistence.begin_write()?;
+        atomic_write(
+            &self.path,
+            &serde_json::to_vec(&next).map_err(|_| PluginError::internal("無法序列化存儲"))?,
+        )?;
+        *lock = next;
+        Ok(Transfer::Null)
     }
 }
 fn binary_size(v: &Transfer) -> usize {
@@ -217,6 +214,58 @@ fn binary_size(v: &Transfer) -> usize {
 #[cfg(test)]
 mod persistence_tests {
     use super::*;
+
+    #[test]
+    #[ignore = "timing benchmark; run in release mode with --ignored --nocapture"]
+    fn benchmark_storage_reads() {
+        use serde_json::json;
+        use std::{hint::black_box, time::Instant};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("storage.json");
+        for (count, rounds) in [(16, 12000), (256, 1400), (4096, 90)] {
+            let entries: BTreeMap<_, _> = (0..count).map(|i| (
+                format!("k{i:05}"), Entry { value: Transfer::String("s".repeat(512)), expires: None },
+            )).collect();
+            std::fs::write(&path, serde_json::to_vec(&entries).unwrap()).unwrap();
+            let store = Store::open(path.clone()).unwrap();
+            for (op, args) in [("get", json!({"key":"k00012"})), ("keys", json!({"prefix":"k0001"}))] {
+                let params = Transfer::from_json(args);
+                let mut samples = Vec::new();
+                for _ in 0..8 {
+                    let start = Instant::now();
+                    for _ in 0..rounds {
+                        black_box(store.operation(op, &params).unwrap());
+                    }
+                    samples.push(start.elapsed().as_nanos() / rounds);
+                }
+                samples.remove(0);
+                samples.sort_unstable();
+                println!("{count} entries {op}: {} ns/op (median of 7 batches)", samples[3]);
+            }
+        }
+    }
+
+    #[test]
+    fn reads_exclude_expired_keys_and_preserve_stored_null() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("storage.json");
+        let store = Store::open(path.clone()).unwrap();
+        let call = |op, params| store.operation(op, &Transfer::from_json(params)).unwrap().json();
+        for key in ["片:二", "later", "片:一"] {
+            call("set", json!({"key":key,"value":null}));
+        }
+        call("set", json!({"key":"片:三","value":1,"ttlSec":0}));
+        let saved = std::fs::read(&path).unwrap();
+        assert_eq!(call("get", json!({"key":"片:一"})), json!({"found":true,"value":null}));
+        for key in ["片:三", "missing"] {
+            assert_eq!(call("get", json!({"key":key})), json!({"found":false}));
+        }
+        assert_eq!(call("keys", json!({"prefix":"片:"})), json!(["片:一","片:二"]));
+        assert_eq!(call("keys", json!({})), json!(["later","片:一","片:二"]));
+        assert_eq!(call("keys", json!({"prefix":"zzz"})), json!([]));
+        assert_eq!(std::fs::read(path).unwrap(), saved);
+    }
 
     #[test]
     fn retired_store_cannot_recreate_removed_data() {

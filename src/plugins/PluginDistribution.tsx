@@ -4,7 +4,7 @@ import { pluginCommand, pluginError, type InstalledPlugin } from "./client";
 import type { PluginFailure } from "./protocol";
 import { usePluginRequests } from "./usePluginRequests";
 import { useHost } from "./HostContext";
-import { makeWebsiteSource } from "./websiteSource";
+import { makeWebsiteSource, websiteSourceVersion } from "./websiteSource";
 import { showWebsiteIssue } from "./websiteDiagnostic";
 import { platform } from "../environment";
 
@@ -27,6 +27,7 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
   const host = useHost();
   const [location, setLocation] = useState(""), [code, setCode] = useState("");
   const [website, setWebsite] = useState(""), [websiteName, setWebsiteName] = useState("");
+  const [websiteUpgrade, setWebsiteUpgrade] = useState<InstalledPlugin | null>(null);
   const [websiteStatus, setWebsiteStatus] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null), [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
@@ -44,17 +45,22 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
     try { await work(); } catch (e) { setError(pluginError(e)); }
     finally { setBusy(false); }
   };
-  const addWebsite = () => run(async () => {
+  const addWebsite = (upgrade?: InstalledPlugin) => run(async () => {
+    setWebsiteUpgrade(null);
     setWebsiteStatus("");
     let source: { id?: string; host?: string } = {};
     let step = "檢查網址";
     try {
-      const generated = await makeWebsiteSource(website, websiteName);
+      const generated = await makeWebsiteSource(website, upgrade?.meta.name || websiteName);
       source = { id: generated.id, host: generated.host };
       step = "建立片源";
       const existing = plugins.find(p => p.meta.id === generated.id);
-      const plugin = existing || await request<InstalledPlugin>("import", {code: generated.code});
-      if (!existing) await reload();
+      if (upgrade && generated.id !== upgrade.meta.id) throw new Error("網址已變更，請重新選擇要更新的片源。");
+      const plugin = upgrade
+        ? await request<InstalledPlugin>("import.revise", {code: generated.code, revision: upgrade.revision})
+        : existing || await request<InstalledPlugin>("import", {code: generated.code});
+      if (!existing || upgrade) await reload();
+      else if (newer(websiteSourceVersion, existing.meta.version) && existing.meta.homepage === new URL(website).origin && !existing.source && !existing.origin) setWebsiteUpgrade(existing);
       if (plugin.error) throw plugin.error;
       if (!plugin.enabled) { setWebsiteStatus("這個網址已加入，可在已安裝插件中啟用。"); return; }
       step = "讀取片單";
@@ -95,9 +101,10 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
         <label className="hpp-check"><input type="checkbox" checked={installOnly} disabled={busy} onChange={e => setInstallOnly(e.target.checked)} />僅安裝，暫不啓用</label></div>
       <form className="website-source-form" onSubmit={e => { e.preventDefault(); void addWebsite(); }}>
         <h2>網站轉片源</h2>
-        <label>網站或影片網址<input placeholder="https://…" value={website} onChange={e => setWebsite(e.target.value)}/></label>
-        <label>片源名稱（選填）<input maxLength={60} value={websiteName} onChange={e => setWebsiteName(e.target.value)}/></label>
+        <label>網站或影片網址<input disabled={busy} placeholder="https://…" value={website} onChange={e => { setWebsite(e.target.value); setWebsiteUpgrade(null); setWebsiteStatus(""); }}/></label>
+        <label>片源名稱（選填）<input disabled={busy} maxLength={60} value={websiteName} onChange={e => setWebsiteName(e.target.value)}/></label>
         <button className="primary" disabled={busy || !website.trim()}>建立網站片源</button>
+        {websiteUpgrade && <button type="button" disabled={busy} onClick={() => void addWebsite(websiteUpgrade)}>用新版內置範本取代「{websiteUpgrade.meta.name}」</button>}
         {websiteStatus && <p role="status">{websiteStatus}</p>}
       </form>
       {busy && <button onClick={() => request.cancelAll()}>取消當前操作</button>}

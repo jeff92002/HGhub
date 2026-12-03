@@ -1,6 +1,6 @@
 import { reportWebsiteFailure } from "./websiteDiagnostic";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useHost, libraryKey, type LocalProgress } from "./HostContext";
+import { useHost, type LocalProgress } from "./HostContext";
 import { pluginCommand, pluginError, releaseMedia, onPluginAuthChange, onPluginAuthFailure, type InstalledPlugin, type PreparedMedia, type PlaybackChoices } from "./client";
 import { NextEpisode } from './nextEpisode';
 import { playbackTiming } from './playbackTiming';
@@ -9,7 +9,8 @@ import { usePluginRequests } from "./usePluginRequests";
 import PluginPlayer from "./PluginPlayer";
 import type { FeedPresentation } from "../components/Feed";
 import { useAssetUrls } from "./MediaCards";
-import type { Episode, MediaDetail, MediaItem, Page } from "./protocol";
+import { appendEpisodePage } from "./episodePage";
+import type { Episode, MediaDetail, MediaItem, Page, Playlist } from "./protocol";
 import { Notice } from "./BrowsePages";
 import CommentsPanel from "./CommentsPanel";
 import MediaInteractions from "./MediaInteractions";
@@ -66,7 +67,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
   const [switching, setSwitching] = useState(false), startedFromSource = useRef(false);
   const selection = useRef(initialPlaybackSelection(plugin.meta.id));
   const attempted = useRef(new Set<string>());
-  const sequence = useRef(0), position = useRef(0), refreshed = useRef(false), current = useRef<{ ep: Episode; playlistId?: string } | null>(null);
+  const sequence = useRef(0), position = useRef(0), refreshed = useRef(false), current = useRef<{ ep: Episode; playlistId?: string; external?: boolean } | null>(null);
   const pendingChoice = useRef<{ ep: Episode; playlistId?: string; position?: number } | null>(null);
   const detailRef = useRef<MediaItem | null>(detail || entryItem || null), latestHost = useRef(host); detailRef.current = detail || entryItem || null; latestHost.current = host;
   const session = useRef<PreparedMedia | null>(null), lastSave = useRef(0);
@@ -121,14 +122,15 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     return () => { clear(); changed(); failure(); window.removeEventListener('hpp.changed', clear); document.removeEventListener('visibilitychange', hidden); };
   }, [prefetch, environmentKey, plugin.meta.id, progress, request]);
   useEffect(() => { if (!active || !fullPlayback || detailOpen) prefetch.clear(); }, [active, fullPlayback, detailOpen, prefetch]);
-  const entry = host.library.find(e => libraryKey(e.pluginId, e.mediaId) === libraryKey(plugin.meta.id, mediaId));
+  const entry = useMemo(() => host.library.find(e => e.pluginId === plugin.meta.id && e.mediaId === mediaId), [host.library, plugin.meta.id, mediaId]);
   const canPlay = plugin.enabled && ["ready", "unloaded"].includes(plugin.status);
   useEffect(() => () => progress.pause(), [progress]);
   const save = async () => {
     const c = current.current, d = detailRef.current, seconds = position.current;
-    if (!c || !d) return;
-    await pluginCommand("library.put", { pluginId: plugin.meta.id, item: d });
-    await pluginCommand("library.progress.set", { pluginId: plugin.meta.id, mediaId, playlistId: c.playlistId, episodeId: c.ep.id, positionSec: seconds, durationSec: c.ep.durationSec });
+    if (!c || c.external || !d) return;
+    // The library stores a media card. Episode lists can contain thousands of rows.
+    const { playlists, seasons, people, trailers, interaction, related, ...item } = d as Partial<MediaDetail>;
+    await pluginCommand("library.progress.set", { pluginId: plugin.meta.id, item, mediaId, playlistId: c.playlistId, episodeId: c.ep.id, positionSec: seconds, durationSec: c.ep.durationSec });
     await latestHost.current.refreshLibrary();
   };
   const saveRef = useRef(save); saveRef.current = save;
@@ -144,7 +146,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       setPlaylist(chosenList?.id || "");
       if (liveList && current.current) {
         const liveEpisode = liveList.episodes.find(ep => ep.id === current.current!.ep.id)!;
-        current.current = { ep: liveEpisode, playlistId: liveList.id }; setEpisode(liveEpisode);
+        current.current = { ...current.current, ep: liveEpisode, playlistId: liveList.id }; setEpisode(liveEpisode);
       }
       if (entry?.tracking) void host.put(plugin.meta.id, d).catch(e => setError(pluginError(e)));
     }).catch(e => { if (live && e?.code !== 'CANCELLED') {
@@ -173,7 +175,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     if (!viewActive.current || !canPlay) return;
     const n = ++sequence.current;
     const started = performance.now();
-    const startingEpisode = reason === "play" || (reason === "switch" && pendingChoice.current !== null);
+    const startingEpisode = reason === "play" || current.current?.external || (reason === "switch" && pendingChoice.current !== null);
     if (reason === "play") pendingChoice.current = null;
     if (reason !== "switch") setChoices(null);
     setBusy(true); setError(""); transitioning.current = reason !== 'refresh';
@@ -240,9 +242,18 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       if (available?.external) {
         if (session.current) releaseMedia(session.current.sessionId);
         session.current = null; setMedia(null); setEpisode(ep);
-        current.current = { ep, playlistId: listId };
+        current.current = { ep, playlistId: listId, external: true };
       }
     } finally { if (n === sequence.current) { transitioning.current = false; setBusy(false); } }
+  };
+  const readEpisodePage = (playlistId: string, cursor: string) => metadataRequest.read<Page<Episode>>(plugin,
+    "media.listEpisodes", {mediaId, playlistId, cursor, limit: 100});
+  const loadEpisodePage = async (list: Playlist, cursor: string) => {
+    const page = await readEpisodePage(list.id, cursor);
+    const updated = appendEpisodePage(list, cursor, page);
+    setDetail(d => d && ({ ...d, playlists: d.playlists.map(p =>
+      p.id !== list.id ? p : p === list ? updated : appendEpisodePage(p, cursor, page)) }));
+    return updated;
   };
   useEffect(() => {
     if (!start || !detail || !active || !canPlay || startedFromSource.current) return;
@@ -250,13 +261,10 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     let live = true;
     void (async () => {
       let list = detail.playlists.find(p => p.id === start.playlistId);
-      const cursors = new Set<string>();
-      while (list && !list.episodes.some(e => e.id === start.episodeId) && list.next && !cursors.has(list.next) && plugin.methods.includes("media.listEpisodes")) {
-        cursors.add(list.next);
-        const page = await metadataRequest.read<Page<Episode>>(plugin, 'media.listEpisodes', { mediaId, playlistId: list.id, cursor: list.next, limit: 100 });
+      while (list && !list.episodes.some(e => e.id === start.episodeId) && list.next && plugin.methods.includes("media.listEpisodes")) {
+        const page = await readEpisodePage(list.id, list.next);
         if (!live) return;
-        const ids = new Set(list.episodes.map(e => e.id));
-        list = { ...list, next: page.next, episodes: [...list.episodes, ...page.items.filter(e => { if (ids.has(e.id)) return false; ids.add(e.id); return true; })] };
+        list = appendEpisodePage(list, list.next, page);
       }
       if (!live) return;
       const ep = list?.episodes.find(e => e.id === start.episodeId);
@@ -279,13 +287,10 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       let list = detail.playlists.find(p => p.id === resume?.playlistId) || detail.playlists[0];
       if (!list) { setError("暫無可播放分集"); return; }
       const wanted = entryEpisodeId || resume?.episodeId;
-      const cursors = new Set<string>();
-      while ((!list.episodes.length || (wanted && !list.episodes.some(e => e.id === wanted))) && list.next && !cursors.has(list.next) && plugin.methods.includes("media.listEpisodes")) {
-        cursors.add(list.next);
-        const page = await metadataRequest.read<Page<Episode>>(plugin, 'media.listEpisodes', {mediaId,playlistId:list.id,cursor:list.next,limit:100});
+      while ((!list.episodes.length || (wanted && !list.episodes.some(e => e.id === wanted))) && list.next && plugin.methods.includes("media.listEpisodes")) {
+        const page = await readEpisodePage(list.id, list.next);
         if (!live) return;
-        const known = new Set(list.episodes.map(e=>e.id));
-        list={...list,next:page.next,episodes:[...list.episodes,...page.items.filter(e=>!known.has(e.id))]};
+        list = appendEpisodePage(list, list.next, page);
       }
       if (!live) return;
       const loaded = list;
@@ -327,8 +332,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
   const more = async () => {
     if (!currentList?.next) return; setBusy(true);
     try {
-      const result = await metadataRequest.read<Page<Episode>>(plugin, 'media.listEpisodes', { mediaId, playlistId: playlist, cursor: currentList.next, limit: 100 });
-      setDetail(d => d ? { ...d, playlists: d.playlists.map(p => p.id === playlist ? { ...p, episodes: [...p.episodes, ...result.items.filter(e => !p.episodes.some(old => old.id === e.id))], next: result.next } : p) } : d);
+      await loadEpisodePage(currentList, currentList.next);
     } catch (e) { setError(pluginError(e)); } finally { setBusy(false); }
   };
   const chooseList = (id: string) => {
@@ -348,12 +352,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       const cursor = currentList.next, listId = currentList.id;
       if (pagePending.current === JSON.stringify([listId, cursor])) return;
       pagePending.current = JSON.stringify([listId, cursor]);
-      void metadataRequest.read<Page<Episode>>(plugin, 'media.listEpisodes', { mediaId, playlistId: listId, cursor, limit: 100 }).then(page => {
-        setDetail(d => d && ({ ...d, playlists: d.playlists.map(p => p.id !== listId || p.next !== cursor ? p : {
-          ...p, next: page.next === cursor ? null : page.next,
-          episodes: [...p.episodes, ...page.items.filter(e => !p.episodes.some(old => old.id === e.id))],
-        }) }));
-      }).catch(() => {});
+      void loadEpisodePage(currentList, cursor).catch(() => {});
       return;
     }
     if (!nextEpisode || nextEpisode.locked) return;
@@ -371,10 +370,8 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       let target = direction > 0 ? nextEpisode : previousEpisode;
       if (!target && direction > 0 && currentList.next && plugin.methods.includes('media.listEpisodes')) {
         setBusy(true);
-        const result = await metadataRequest.read<Page<Episode>>(plugin, 'media.listEpisodes', { mediaId, playlistId: currentList.id, cursor: currentList.next, limit: 100 });
-        const added = result.items.filter(e => !currentList.episodes.some(old => old.id === e.id));
-        setDetail(d => d && ({ ...d, playlists: d.playlists.map(p => p.id === currentList.id ? { ...p, episodes: [...p.episodes, ...added], next: result.next === currentList.next ? null : result.next } : p) }));
-        target = added[0];
+        const updated = await loadEpisodePage(currentList, currentList.next);
+        target = updated.episodes[currentList.episodes.length];
       }
       if (!viewActive.current) return;
       if (target && !target.locked) await play(target);
