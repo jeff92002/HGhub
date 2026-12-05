@@ -1,30 +1,80 @@
+import {hongguoAsset} from './hongguoCover';
+import CoverImage from './CoverImage';
 import { IPlayF } from "../icons";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ImageRef, MediaItem } from "./protocol";
 import { pluginCommand, releaseMedia } from "./client";
 
+interface AssetBatch { id: string; count: number }
+interface PreparedAssets { owner: string; keys: string[]; urls: string[]; batches: AssetBatch[] }
+const emptyUrls: string[] = [];
+
+function hasPrefix(keys: string[], prefix: string[]) {
+  return keys.length >= prefix.length && prefix.every((key, index) => key === keys[index]);
+}
+
 export function useAssetUrls(pluginId: string, assets: ImageRef[]) {
-  const [urls,setUrls]=useState<string[]>([]);
-  const encoded=JSON.stringify(assets);
-  useEffect(()=>{
-    let disposed=false;const sessions:string[]=[];setUrls([]);
-    if(assets.length) void (async()=>{
-      const result:string[]=[];
-      for(let start=0;start<assets.length;start+=200){
-        const r=await pluginCommand<{sessionId:string;urls:string[]}>("assets.prepare",{id:pluginId,assets:assets.slice(start,start+200)});
-        if(disposed){releaseMedia(r.sessionId);return;}sessions.push(r.sessionId);result.push(...r.urls);
+  const keys = assets.map(asset => JSON.stringify(asset));
+  const encoded = JSON.stringify(keys);
+  const current = useRef<PreparedAssets | null>(null);
+  const [visible, setVisible] = useState<PreparedAssets | null>(null);
+  function clear() {
+    for (const batch of current.current?.batches || []) releaseMedia(batch.id);
+    current.current = null;
+  }
+  useEffect(() => clear, []);
+  useEffect(() => {
+    let live = true;
+    if (current.current?.owner !== pluginId || !hasPrefix(keys, current.current.keys)) {
+      clear();
+      current.current = {owner: pluginId, keys: [], urls: [], batches: []};
+      setVisible(null);
+    }
+    async function prepare() {
+      let freshBatch = false;
+      while (live && current.current && current.current.keys.length < assets.length) {
+        const previous = current.current;
+        const last = previous.batches[previous.batches.length - 1];
+        const extend = !freshBatch && last && last.count < 200 ? last : undefined;
+        const start = previous.keys.length;
+        const batch = assets.slice(start, start + 200 - (extend?.count || 0));
+        let result: {sessionId: string; urls: string[]};
+        try {
+          result = await pluginCommand("assets.prepare", {
+            id: pluginId, assets: pluginId === "guo.hongguo" ? batch.map(hongguoAsset) : batch, sessionId: extend?.id,
+          });
+        } catch (error) {
+          // An obsolete concurrent append can fill the final batch. Retry the suffix once.
+          if (!live || !extend) throw error;
+          freshBatch = true;
+          continue;
+        }
+        freshBatch = false;
+        if (!live) {
+          if (!extend) releaseMedia(result.sessionId);
+          return;
+        }
+        const prepared = {
+          owner: pluginId, keys: keys.slice(0, start + batch.length),
+          urls: [...previous.urls, ...result.urls.map(url => pluginId === "guo.hongguo" ? url + "#hongguo-cover" : url)],
+          batches: [...(extend ? previous.batches.slice(0, -1) : previous.batches),
+            {id: result.sessionId, count: (extend?.count || 0) + batch.length}],
+        };
+        current.current = prepared;
+        setVisible(prepared);
       }
-      if(!disposed)setUrls(result);
-    })().catch(()=>{for(const id of sessions)releaseMedia(id);});
-    return ()=>{disposed=true;for(const id of sessions)releaseMedia(id);};
-  },[pluginId,encoded]);return urls;
+    }
+    void prepare().catch(() => { /* Existing covers remain usable if the next batch fails. */ });
+    return () => { live = false; };
+  }, [pluginId, encoded]);
+  return visible?.owner === pluginId && hasPrefix(keys, visible.keys) ? visible.urls : emptyUrls;
 }
 export default function MediaCards({ pluginId, items, open, landscape=false }: {pluginId:string;items:MediaItem[];open:(item:MediaItem)=>void;landscape?:boolean}) {
   const assets=items.flatMap(i=>(landscape?i.backdrop||i.cover:i.cover)?[landscape?i.backdrop||i.cover!:i.cover!]:[]);
   const urls=useAssetUrls(pluginId,assets);let n=0;
   return <div className={`hpp-cards ${landscape?"hpp-landscape":""}`}>{items.map((item,index)=>{
     const cover=(landscape?item.backdrop||item.cover:item.cover)?urls[n++]:undefined;
-    return <button className="hpp-media-card" key={`${item.id}-${index}`} onClick={()=>open(item)}><div className="hpp-poster">{cover?<img src={cover} alt="" loading="lazy"/>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}</div><strong>{item.title}</strong><p>{[item.year,item.type,item.episodeCount?`${item.episodeCount} 集`:null].filter(Boolean).join(" · ")}</p></button>;
+    return <button className="hpp-media-card" key={`${item.id}-${index}`} onClick={()=>open(item)}><div className="hpp-poster">{cover?<CoverImage src={cover} alt="" loading="lazy"/>:<span>{item.title.slice(0,2)}</span>}{item.badge&&<small>{item.badge}</small>}</div><strong>{item.title}</strong><p>{[item.year,item.type,item.episodeCount?`${item.episodeCount} 集`:null].filter(Boolean).join(" · ")}</p></button>;
   })}</div>;
 }
 
@@ -32,7 +82,7 @@ export function RowCard({ v, onOpen, cover }: { v: MediaItem; onOpen: () => void
   return (
     <button onClick={onOpen} className="legacy-row-card w-[104px] shrink-0 text-left snap-start pressable group">
       <div className="relative w-full rounded-(--r-sm) overflow-hidden bg-s1 elev-1" style={{ paddingTop: "133%" }}>
-        {cover ? <img src={cover} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover"/> : <span className="absolute inset-0 grid place-items-center text-mut">{v.title.slice(0,2)}</span>}
+        {cover ? <CoverImage src={cover} alt="" loading="lazy" className="absolute inset-0 w-full h-full object-cover"/> : <span className="absolute inset-0 grid place-items-center text-mut">{v.title.slice(0,2)}</span>}
         <div className="absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 to-transparent" />
         <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md text-[8.5px] font-bold brand-grad">
           {v.badge || (v.status === "finished" ? "完結" : v.episodeCount ? `${v.episodeCount}集` : v.type || "")}

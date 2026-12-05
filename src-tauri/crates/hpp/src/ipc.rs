@@ -315,6 +315,7 @@ pub async fn dispatch(
                         .as_array()
                         .ok_or_else(|| PluginError::invalid("缺少 assets"))?
                         .clone(),
+                    p["sessionId"].as_str(),
                 )
                 .await?
         }

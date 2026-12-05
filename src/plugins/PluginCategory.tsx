@@ -1,3 +1,4 @@
+import CoverImage from './CoverImage';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useStore } from "../store";
 import { ISearch, IPlayF, IChevR } from "../icons";
@@ -210,7 +211,7 @@ function CatalogDetails({card, label, open}: {card: Card; label: string; open: O
   const picture = backdrop || cover;
   const duration = media.durationSec ? Math.ceil(media.durationSec / 60) + " 分鐘" : undefined;
   return <aside className="hg-film-detail" aria-label="所選影片詳情">
-    <div className="hg-catalog-cover">{picture ? <img key={picture} src={picture} alt="" onLoad={({currentTarget: img}) => {
+    <div className="hg-catalog-cover">{picture ? <CoverImage key={picture} src={picture} alt="" onLoad={({currentTarget: img}) => {
       img.classList.toggle("hg-wide-backdrop", img.naturalWidth / img.naturalHeight > 16 / 9);
     }}/> : <span>{media.title.slice(0,2)}</span>}</div>
     <div className="hg-catalog-body"><h2>{media.title}</h2><p className="hg-meta">{[media.tags?.[0] || label, media.year, duration].filter(Boolean).join(" · ")}</p>
@@ -253,12 +254,12 @@ function CategoryGroup({ label, branches, preview, select, open, lanes, publish,
     {visible && branches.map(branch => <CategoryListing key={branch.key} branch={branch} preview={preview} publish={publish}/>)}
     {grid ? <div className="hpp-cards hg-grid">{cards.map(card =>
       <button className="hpp-media-card" key={cardKey(card)} {...filmButton(card)}>
-        <div className="hpp-poster">{card.cover ? <img src={card.cover} alt="" loading="lazy"/> : <span>{card.item.title.slice(0,2)}</span>}{card.item.badge && <small>{card.item.badge}</small>}</div>
+        <div className="hpp-poster">{card.cover ? <CoverImage src={card.cover} alt="" loading="lazy"/> : <span>{card.item.title.slice(0,2)}</span>}{card.item.badge && <small>{card.item.badge}</small>}</div>
         <strong>{card.item.title}</strong><p>{card.plugin.meta.name}</p>
       </button>)}</div> : cards.length > 0 && <div className="hg-film-list">
       <div className="hg-film-columns" aria-hidden="true"><span>片名</span><span>片源</span><span>年份</span></div>
       {cards.map(card => <button key={cardKey(card)} className="hg-film-row" {...filmButton(card)}>
-        <span className="hg-film-name"><span className="hg-thumb">{card.cover ? <img src={card.cover} alt="" loading="lazy"/> : card.item.title.slice(0,2)}</span>
+        <span className="hg-film-name"><span className="hg-thumb">{card.cover ? <CoverImage src={card.cover} alt="" loading="lazy"/> : card.item.title.slice(0,2)}</span>
           <span><strong>{card.item.title}</strong><small>{[card.item.badge || card.item.tags?.[0] || label, card.item.durationSec ? Math.ceil(card.item.durationSec/60) + " 分鐘" : undefined].filter(Boolean).join(" · ")}</small></span>
         </span><span className="hg-film-source">{card.plugin.meta.name}</span><span className="hg-film-year">{card.item.year || "—"}</span>
       </button>)}

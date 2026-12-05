@@ -125,7 +125,7 @@ struct ResourceContext {
 }
 impl Eq for Resource {}
 impl Eq for ResourceContext {}
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Resources {
     all: Vec<Resource>,
     indexes: HashMap<Resource, usize>,
@@ -667,34 +667,43 @@ impl PluginManager {
         self: &Arc<Self>,
         plugin_id: &str,
         assets: Vec<Value>,
+        existing_id: Option<&str>,
     ) -> Result<Value> {
         if assets.len() > 200 {
             return Err(PluginError::invalid("圖片批次過大"));
         }
         let base = MediaSessions::start(self).await?;
         let meta = self.meta(plugin_id).await?;
-        let network = self.network(plugin_id).await?;
-        let providers = BTreeMap::from([(
-            plugin_id.into(),
-            (
-                network.clone(),
-                self.revision(plugin_id).await?,
-                network.account_epoch(),
-            ),
-        )]);
-        let session = Arc::new(Session {
-            version: 0,
-            refresh_input: None,
-            prepared: Mutex::new(None),
-            playback: AtomicBool::new(false),
-            providers,
-            cancel: CancellationToken::new(),
-            resources: Mutex::new(Resources::default()),
-            expires_at: None,
-            cache: Default::default(),
-        });
-        let id = uuid::Uuid::new_v4().to_string();
-        let mut urls = vec![];
+        let (id, session) = if let Some(id) = existing_id {
+            let session = self.sessions.sessions.lock().unwrap().get(id).cloned()
+                .filter(|session| session.refresh_input.is_none() && session.providers.contains_key(plugin_id))
+                .ok_or_else(PluginError::cancelled)?;
+            session.validate_providers(self).await?;
+            (id.to_owned(), session)
+        } else {
+            let network = self.network(plugin_id).await?;
+            let providers = BTreeMap::from([(
+                plugin_id.into(),
+                (
+                    network.clone(),
+                    self.revision(plugin_id).await?,
+                    network.account_epoch(),
+                ),
+            )]);
+            let session = Arc::new(Session {
+                version: 0,
+                refresh_input: None,
+                prepared: Mutex::new(None),
+                playback: AtomicBool::new(false),
+                providers,
+                cancel: CancellationToken::new(),
+                resources: Mutex::new(Resources::default()),
+                expires_at: None,
+                cache: Default::default(),
+            });
+            (uuid::Uuid::new_v4().to_string(), session)
+        };
+        let mut additions = Vec::with_capacity(assets.len());
         for asset in assets {
             let asset = crate::model::resource(asset, meta.allow_insecure_http)?;
             let mut asset = if let Some(url) = asset.as_str() {
@@ -703,18 +712,33 @@ impl PluginManager {
                 asset
             };
             asset["transforms"] = json!({"image":asset["transform"]});
-            let index = session.register(resource(
+            additions.push(resource(
                 plugin_id,
                 &asset,
                 effective_headers(&meta, &asset)?,
                 "image",
-            )?)?;
-            urls.push(format!("{base}/hpp/{id}/{index}"));
+            )?);
         }
         session.validate_providers(self).await?;
         let mut all = self.sessions.sessions.lock().unwrap();
-        if all.len() >= 64 {
+        if existing_id.is_some() && !all.get(&id).is_some_and(|current| Arc::ptr_eq(current, &session)) {
+            return Err(PluginError::cancelled());
+        }
+        if existing_id.is_none() && all.len() >= 64 {
             return Err(PluginError::new("RATE_LIMITED", "媒體會話數量超限"));
+        }
+        let mut urls = Vec::with_capacity(additions.len());
+        {
+            let mut resources = session.resources.lock().unwrap();
+            let mut batch = resources.clone();
+            for image in additions {
+                let index = batch.register(image)?;
+                urls.push(format!("{base}/hpp/{id}/{index}"));
+            }
+            if batch.all.len() > 200 {
+                return Err(PluginError::invalid("圖片批次過大"));
+            }
+            *resources = batch;
         }
         all.insert(id.clone(), session);
         Ok(json!({"sessionId":id,"urls":urls}))

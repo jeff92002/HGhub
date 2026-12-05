@@ -1,3 +1,4 @@
+import { forgetCoverSession } from './hongguoCover';
 import { invoke } from "@tauri-apps/api/core";
 import { probeMediaCapabilities } from "./mediaCapabilities";
 import type { PlaybackInfo, PlaybackServer, PluginFailure, PluginMeta, Codec, MediaFormat } from "./protocol";
@@ -80,4 +81,4 @@ export function pluginError(error: unknown): string {
   if (error && typeof error === "object" && "message" in error) return String(error.message);
   return typeof error === "string" ? error : "插件操作失敗";
 }
-export function releaseMedia(sessionId: string) { void pluginCommand("media.release", { sessionId }).then(() => window.dispatchEvent(new Event("hpp.playback.idle"))).catch(() => {}); }
+export function releaseMedia(sessionId: string) { forgetCoverSession(sessionId); void pluginCommand("media.release", { sessionId }).then(() => window.dispatchEvent(new Event("hpp.playback.idle"))).catch(() => {}); }

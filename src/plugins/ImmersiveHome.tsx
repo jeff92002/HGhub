@@ -57,7 +57,7 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
           const method = plugin.methods.includes("feed.list") ? "feed.list" : plugin.methods.includes("home.getSections") ? "home.getSections" : "catalog.list";
           const args: Record<string, unknown> = {};
           if (method === "catalog.list") {
-            const categories = await request<Category[]>("call", { id, method: "catalog.getCategories", args: {} });
+            const categories = await request.read<Category[]>(plugin, "catalog.getCategories", {});
             const category = shuffle(categories)[0];
             args.categoryId = category?.children?.[0]?.id || category?.id;
             if (!args.categoryId) { if (epoch === generation.current) pages.current.set(id, { method, args, done: true, seen: new Set() }); return []; }

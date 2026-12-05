@@ -1,3 +1,4 @@
+import {testHongguoCovers} from "./test-hongguo-covers.mjs";
 import { testGuoCatalog } from "./test-guo-catalog.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
@@ -65,6 +66,7 @@ export async function testGuoModules({page, dispatch, root, data, base, distribu
     const red = page.getByRole("switch", {name: "啓用 紅果", exact: true});
     await red.waitFor();
     assert.equal(await red.getAttribute("aria-checked"), "true");
+    await testHongguoCovers({page, invoke, dispatch, files, requests, distributionBase, report});
     await red.click();
     await page.waitForFunction(() => document.querySelector('[aria-label="啓用 紅果"]')?.getAttribute("aria-checked") === "false");
     assert.equal((await invoke("list", {})).find(p => p.meta.id === "guo.hongguo").enabled, false);

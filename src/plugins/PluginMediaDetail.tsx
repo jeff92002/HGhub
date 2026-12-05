@@ -1,3 +1,4 @@
+import CoverImage from './CoverImage';
 import { reportWebsiteFailure } from "./websiteDiagnostic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useHost, type LocalProgress } from "./HostContext";
@@ -414,7 +415,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     <button disabled={busy||!active} onClick={refresh}>刷新播放</button><button disabled={busy||!active} onClick={()=>selectPlayback({serverId:undefined,resolverId:undefined,streamIndex:0,resolverStreamIndex:0,resolverServers:{}})}>使用預設播放選擇</button>
     <button disabled={busy||!detail} onClick={()=>setSwitching(true)}>換源</button>
     {choices?.resolverRoute && <ResolverChooser key={choices.resolverRoute.host} route={choices.resolverRoute} busy={busy||!active} select={(resolverId,resolverHost)=>selectPlayback({resolverId,resolverHost,resolverStreamIndex:0})}/>}</div></>;
-  const detailPanel=detail?<><div className="legacy-detail-summary">{poster&&<img src={poster} alt=""/>}<div><h2>{detail.title}</h2><p>{plugin.meta.name}</p>{detail.score!==undefined&&<strong>{detail.score.toFixed(1)} 分</strong>}<p>{detail.episodeCount||currentList?.episodes.length||0} 集</p></div></div><h3>簡介</h3><p className="hpp-description">{detail.description||"暫無簡介"}</p>
+  const detailPanel=detail?<><div className="legacy-detail-summary">{poster&&<CoverImage src={poster} alt=""/>}<div><h2>{detail.title}</h2><p>{plugin.meta.name}</p>{detail.score!==undefined&&<strong>{detail.score.toFixed(1)} 分</strong>}<p>{detail.episodeCount||currentList?.episodes.length||0} 集</p></div></div><h3>簡介</h3><p className="hpp-description">{detail.description||"暫無簡介"}</p>
     <button onClick={()=>void host.put(plugin.meta.id,detail,{tracking:!entry?.tracking}).catch(e=>setError(pluginError(e)))}>{entry?.tracking?"取消追更":"追更"}</button>
     {resume&&<button disabled={busy} onClick={()=>{const list=detail.playlists.find(p=>p.id===resume.playlistId),ep=list?.episodes.find(e=>e.id===resume.episodeId);if(list&&ep){setPlaylist(list.id);void play(ep,"play",list.id);}else setError("上次分集暫未載入，請載入對應播放列表後選集。");}}>繼續觀看 · {Math.floor(resume.positionSec)} 秒</button>}
     {active&&<MediaInteractions plugin={plugin} detail={detail}/>}<button onClick={manage}>管理此插件</button></>:<p>{error||"正在讀取作品…"}</p>;
