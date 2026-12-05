@@ -84,6 +84,8 @@ jobs:
           if ($install.ExitCode -ne 0) { throw "Installer exit code $($install.ExitCode)" }
           node scripts/test-youtube-windows.mjs $app.FullName
       - name: Compare Windows installers from the same executable
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
         if: startsWith(github.ref_name, 'build/windows/v')
         shell: pwsh
         run: |
@@ -95,17 +97,23 @@ jobs:
           pnpm tauri bundle --target x86_64-pc-windows-msvc --bundles nsis --config "$root/zlib.json"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $comparison = (Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe).FullName
-          $binaryHash = (Get-FileHash src-tauri/target/x86_64-pc-windows-msvc/release/huangguo-client.exe).Hash
+          $binaryHash = $null
+          $product = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $key = "Software\Microsoft\Windows\CurrentVersion\Uninstall\$($product.productName)"
+          $locations = @("HKCU:\$key", "HKLM:\$key", "HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\$($product.productName)")
           foreach ($variant in @("lzma", "zlib")) {
             $file = if ($variant -eq "lzma") { $primary } else { $comparison }
-            $folder = Join-Path $root $variant
             $timer = [Diagnostics.Stopwatch]::StartNew()
-            $result = Start-Process -FilePath $file -ArgumentList "/S /D=$folder" -Wait -PassThru
+            $result = Start-Process -FilePath $file -ArgumentList '/S' -Wait -PassThru
             $timer.Stop()
             if ($result.ExitCode -ne 0) { throw "NSIS install failed: $($result.ExitCode)" }
-            $installed = @(Get-ChildItem $folder -Filter "*.exe" -Recurse | Where-Object { (Get-FileHash $_.FullName).Hash -eq $binaryHash })
-            if ($installed.Count -ne 1) { throw "Expected exactly one installed copy of the built executable in $folder" }
-            $exe = $installed[0].FullName
+            $entry = Get-ItemProperty -Path $locations -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayVersion -eq $product.version } | Select-Object -First 1
+            if (!$entry) { throw "No registered installation of $($product.productName) $($product.version)" }
+            $exe = Join-Path $entry.InstallLocation.Trim('"') $entry.MainBinaryName
+            $installedHash = (Get-FileHash -LiteralPath $exe).Hash
+            if ($binaryHash -and $installedHash -ne $binaryHash) { throw "Installed app payload differs between compressors" }
+            $binaryHash = $installedHash
             $record = "$variant bytes=$((Get-Item $file).Length) installMs=$($timer.ElapsedMilliseconds)"
             Write-Output $record
             $record >> $env:GITHUB_STEP_SUMMARY

@@ -1,11 +1,14 @@
 // Exercise the installed binary on the disposable Windows runner with local, generated media.
-import { chromium } from "playwright-core";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { createServer } from "node:http";
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
 import { readFile, appendFile } from "node:fs/promises";
 import { once } from "node:events";
 import assert from "node:assert/strict";
-import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
+const execute = promisify(execFile);
+assert.equal(process.env.RUNNER_ENVIRONMENT, "github-hosted", "Windows measurement needs a disposable hosted runner");
 
 const [exe, clipFile, variant] = process.argv.slice(2);
 const clip = await readFile(clipFile);
@@ -29,52 +32,48 @@ const server = createServer((req,res)=>{
 });
 server.listen(0,"127.0.0.1");await once(server,"listening");
 const base="http://127.0.0.1:"+server.address().port;
-const app=spawn(exe,["--relaxed"],{env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:"--remote-debugging-port=9338"},stdio:"inherit"});
-const measurements=[];
+const data = join(process.env.APPDATA, "com.hghub.player", "hpp");
+const host = join(process.env.CARGO_TARGET_DIR || "src-tauri/crates/hpp/target", "debug/examples/dev_host.exe");
+const identifier = "fixture.win-bench";
+async function manage(action, params) {
+  const process = spawn(host, [data, "--relaxed"], {stdio:["pipe", "pipe", "inherit"]});
+  const lines = createInterface({input:process.stdout});
+  try {
+    for await (const line of lines) {
+      const message = JSON.parse(line);
+      if (message.ready) process.stdin.write(JSON.stringify({id:1, action, params}) + "\n");
+      else {
+        assert(message.ok, JSON.stringify(message));
+        return;
+      }
+    }
+    throw new Error("Fixture host closed before replying to " + action);
+  } finally {
+    lines.close();
+    process.stdin.end();
+  }
+}
+const measurements = [];
 try {
-  let browser;
-  for(let i=0;i<90 && !browser;i++){
-    assert.equal(app.exitCode,null,"Installed application quit before opening its WebView");
-    try {browser=await chromium.connectOverCDP("http://127.0.0.1:9338",{timeout:1000});} catch {await delay(350);}
+  for (const format of ["mp4", "hls"]) {
+    const stream = format === "mp4" ? {url:base+"/clip.mp4", format:"progressive"} : {url:base+"/list.m3u8", format:"hls"};
+    const code = `export const meta={id:"${identifier}",name:"Windows playback fixture",version:"1.0.0",protocol:1,allowInsecureHttp:true};
+      export default()=>({feed:{list(){return {items:[{id:"${format}",title:"Original test clip"}]}}},
+      media:{getDetail({id}){return {id,title:id,playlists:[{id:"main",episodes:[{id:"one",label:"Episode",index:1}]}]}},
+      resolvePlayback(){return {streams:[${JSON.stringify(stream)}]}}}})`;
+    await manage("import", {code});
+    try {
+      const {stdout} = await execute("powershell.exe", ["-NoProfile","-File","scripts/time-windows-frame.ps1","-Executable",exe], {timeout:55000});
+      const launchToFrameMs = Number(stdout.trim());
+      assert(launchToFrameMs > 0 && Number.isFinite(launchToFrameMs));
+      measurements.push({variant, format, launchToFrameMs});
+      console.log(JSON.stringify(measurements.at(-1)));
+    } finally {
+      await manage("remove", {id:identifier});
+    }
   }
-  assert(browser,"Installed WebView2 did not expose its test connection");
-  const context=browser.contexts()[0];
-  const page=context.pages()[0]||await context.waitForEvent("page");
-  await page.waitForFunction(()=>!!window.__TAURI_INTERNALS__?.invoke);
-  const code=`export const meta={id:"fixture.win-bench",name:"驗收片源",version:"1.0.0",protocol:1,allowInsecureHttp:true};
-    export default()=>({catalog:{getCategories(){return [{id:"film",label:"影片"}]},list(){return {items:[{id:"mp4",title:"MP4 fixture"},{id:"hls",title:"HLS fixture"}]}}},
-    media:{getDetail({id}){return {id,title:id,playlists:[{id:"main",episodes:[{id:"one",label:"驗收第一集",index:1}]}]}},
-    resolvePlayback({mediaId}){return {streams:[mediaId==="hls"?{url:"${base}/list.m3u8",format:"hls"}:{url:"${base}/clip.mp4",format:"progressive"}]}}}})`;
-  await page.evaluate(async code=>{
-    localStorage.setItem("hpp.startPage",JSON.stringify("category"));
-    localStorage.setItem("hpp.preferences",JSON.stringify({homeAutoPlay:false,autoNext:false}));
-    await window.__TAURI_INTERNALS__.invoke("hpp_manage",{action:"import",params:{code}});
-  }, code);
-  for(const format of ["mp4","hls"]){
-    await page.reload();
-    const row=page.locator(".hg-film-row").filter({hasText:format.toUpperCase()+" fixture"});
-    await row.waitFor();
-    const categoryMs=Math.round(await page.evaluate(()=>performance.now()));
-    await row.dblclick();
-    const episode=page.getByRole("dialog").getByRole("button",{name:"驗收第一集",exact:true});
-    await episode.waitFor();
-    await page.evaluate(()=>{
-      const start=performance.now();
-      window.__frameTiming=new Promise(resolve=>document.addEventListener("playing",function playing(e){
-        if(e.target instanceof HTMLVideoElement) {
-          document.removeEventListener("playing",playing,true);
-          e.target.requestVideoFrameCallback(()=>resolve(Math.round(performance.now()-start)));
-        }
-      },true));
-    });
-    await episode.click();
-    await page.waitForFunction(()=>document.querySelector(".hg-watching video")?.currentTime>0);
-    const firstFrameMs=await page.evaluate(()=>window.__frameTiming);
-    measurements.push({variant,format,categoryMs,firstFrameMs});
-  }
-  console.log(JSON.stringify(measurements));
-  if(process.env.GITHUB_STEP_SUMMARY)await appendFile(process.env.GITHUB_STEP_SUMMARY,'\nInstalled WebView2 local playback (ms)\n\n```json\n'+JSON.stringify(measurements,null,2)+'\n```\n');
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, "\nInstalled application launch to first visible local video frame (ms)\n\n"+JSON.stringify(measurements)+"\n");
 } finally {
-  if(app.pid && app.exitCode===null)try{execFileSync("taskkill",["/PID",String(app.pid),"/T","/F"],{stdio:"ignore"});}catch{}
-  server.closeAllConnections();server.close();
+  server.closeAllConnections();
+  server.close();
 }
