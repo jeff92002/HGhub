@@ -619,12 +619,20 @@ fn resource(
     } else {
         None
     };
+    let mut transforms = stream["transforms"].clone();
+    if let Some(key) = stream.get("guoHlsKey") {
+        if kind != "playlist" || !(transforms.is_null() || transforms.is_object())
+            || key.as_str().is_none_or(|s| s.len() != 24) {
+            return Err(PluginError::invalid("小果 HLS 金鑰格式無效"));
+        }
+        transforms["guoHlsKey"] = key.clone();
+    }
     let context = ResourceContext::new(
         provider.into(),
         headers,
         redirect_headers,
         subtitle_format,
-        stream["transforms"].clone(),
+        transforms,
         origin(&url)?,
     );
     Ok(Resource {
@@ -1203,6 +1211,15 @@ async fn proxy(
     }
     proxy_upstream(manager, session, id, r, method, incoming, MAX_RESOURCE).await
 }
+fn key_response(data: Vec<u8>, method: &Method) -> Result<Response<Body>> {
+    Ok(Response::builder()
+        .header("content-type", "application/octet-stream")
+        .header("cache-control", "no-store")
+        .header("content-length", data.len())
+        .body(if *method == Method::HEAD { Body::empty() } else { Body::from(data) })
+        .unwrap())
+}
+
 async fn proxy_upstream(
     manager: &Arc<PluginManager>,
     session: &Arc<Session>,
@@ -1212,13 +1229,39 @@ async fn proxy_upstream(
     incoming: HeaderMap,
     buffer_limit: usize,
 ) -> Result<Response<Body>> {
-    let (network, _, account_epoch) = &session.providers[&r.provider];
+    let (network, revision, account_epoch) = &session.providers[&r.provider];
     let transform = r.transforms.get(&r.kind).filter(|v| !v.is_null());
     let buffered =
         r.kind == "playlist" || r.subtitle_format.as_deref() == Some("srt") || transform.is_some();
     let mut headers = network::headers(&r.headers)?;
     if origin(&r.url)? != r.credential_origin {
         network::retain_redirect_headers(&mut headers, &r.redirect_headers);
+    }
+    if r.kind == "key" && network.meta.guo_hosts.is_some() {
+        // The module already supplied this stream's key, so no upstream key
+        // download is necessary. Scope it to this session and its selected stream.
+        if let Some(encoded) = r.transforms["guoHlsKey"].as_str() {
+            network.authorize_inline_key(&r.url)?;
+            let key = base64::engine::general_purpose::STANDARD.decode(encoded)
+                .ok().filter(|key| key.len() == 16)
+                .ok_or_else(|| PluginError::invalid("小果 HLS 金鑰格式無效"))?;
+            return key_response(key, &method);
+        }
+    }
+    if r.kind == "key" && !network.meta.guo_media_auth_paths.is_empty()
+        && network.meta.authorizes_guo_key(&network.target(&r.url)?)
+    {
+        let inherited: BTreeMap<_, _> = headers.iter()
+            .filter_map(|(name, value)| Some((name.as_str(), value.to_str().ok()?)))
+            .collect();
+        let fetch = manager.guo_hls_key(network, revision, *account_epoch,
+            Transfer::from_json(json!({"url":r.url,"headers":inherited})));
+        let data = tokio::select! {
+            _ = session.cancel.cancelled() => return Err(PluginError::cancelled()),
+            result = fetch => result?,
+        };
+        session.validate_providers(manager).await?;
+        return key_response(data, &method);
     }
     if !buffered {
         for k in ["range", "if-range"] {
@@ -1365,7 +1408,7 @@ async fn proxy_upstream(
         if !text.trim_start_matches('\u{feff}').starts_with("#EXTM3U") {
             return Err(PluginError::new("UPSTREAM_CHANGED", "響應不是 HLS 清單"));
         }
-        if r.transforms.as_object().is_some_and(|t| !t.is_empty())
+        if r.transforms.as_object().is_some_and(|t| t.keys().any(|key| key != "guoHlsKey"))
             && (text.contains("#EXT-X-BYTERANGE") || text.contains("BYTERANGE="))
         {
             return Err(PluginError::new(

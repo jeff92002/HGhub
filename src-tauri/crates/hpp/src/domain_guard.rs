@@ -21,7 +21,7 @@ pub struct DomainRules {
     pub whitelist: BTreeSet<String>,
 }
 
-fn normalize(input: &str) -> Result<String> {
+pub(crate) fn normalize(input: &str) -> Result<String> {
     let invalid = || {
         PluginError::invalid(format!(
             "請輸入單一域名或 IP（不含網址、連接埠或萬用字元）：{input}"
@@ -162,12 +162,16 @@ impl DomainGuard {
         host: &str,
         purpose: &'static str,
     ) -> Result<()> {
-        self.check(plugin_id, plugin_name, host, purpose, false)
+        self.check(plugin_id, plugin_name, host, purpose, false, None)
     }
 
     // Allowed navigations are logged by the resource request callback.
     pub fn refuse_redirect(&self, id: &str, name: &str, host: &str) -> bool {
-        self.check(id, name, host, "網頁轉址", true).is_err()
+        self.check(id, name, host, "網頁轉址", true, None).is_err()
+    }
+
+    pub(crate) fn plugin_domain_decision(&self, id: &str, name: &str, host: &str, purpose: &'static str, declared: bool) -> Result<()> {
+        self.check(id, name, host, purpose, false, (!declared).then_some("小果模組未聲明網域"))
     }
 
     fn check(
@@ -177,10 +181,11 @@ impl DomainGuard {
         host: &str,
         purpose: &'static str,
         only_denied: bool,
+        additional_denial: Option<&'static str>,
     ) -> Result<()> {
         let host = host.trim_end_matches('.').to_ascii_lowercase();
         let mut state = self.state.lock().unwrap();
-        let reason = state.rules.denial(&host);
+        let reason = state.rules.denial(&host).or(additional_denial);
         if only_denied && reason.is_none() {
             return Ok(());
         }

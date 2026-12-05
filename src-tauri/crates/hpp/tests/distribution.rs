@@ -716,3 +716,22 @@ async fn changing_a_selected_manifest_entry_to_a_link_requires_a_new_regular_fil
     assert!(install.items[0].error.is_some());
     assert!(manager.list().await.is_empty());
 }
+
+#[tokio::test]
+async fn guo_import_does_not_replace_an_existing_hpp_plugin_with_the_same_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let manager = PluginManager::open(dir.path().join("data")).unwrap();
+    let hpp = SOURCE.replace("fixture.source", "guo.collision");
+    let original = manager.import_code(hpp, None, false).await.unwrap();
+    let manifest = dir.path().join("manifest.json");
+    std::fs::write(&manifest, json!({
+        "api":1,"id":"collision","name":"collision","runtime":"js",
+        "version":"9.0.0","adult":false,"hosts":[]
+    }).to_string()).unwrap();
+    std::fs::write(dir.path().join("main.js"), "module.exports = {};").unwrap();
+    let preview = manager.preview_import(vec![manifest.to_string_lossy().into()], "collision-preview").await.unwrap();
+    assert_eq!(preview.items[0].id, original.meta.id);
+    let report = manager.apply_import(&preview.token, vec![preview.items[0].key.clone()], false, false, "collision-apply").await.unwrap();
+    assert_eq!(report.items[0].error.as_ref().unwrap().code, "INVALID_ARGUMENT");
+    assert_eq!(manager.list().await[0].meta.version, original.meta.version);
+}

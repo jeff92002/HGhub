@@ -36,9 +36,9 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
   const [directoryFiles, setDirectoryFiles] = useState<{ name: string; location: string }[]>([]);
   const token = useRef<string | null>(null);
   useEffect(() => () => { if (token.current) void pluginCommand("distribution.discard", { token: token.current }).catch(() => {}); }, []);
-  const replacePreview = (next: Preview | null, changedOnly = false) => {
+  const replacePreview = (next: Preview | null, changedOnly = false, selectAll = true) => {
     if (token.current && token.current !== next?.token) void pluginCommand("distribution.discard", { token: token.current }).catch(() => {});
-    token.current = next?.token || null; setPreview(next); setSelected(next?.items.filter(i => !i.error && (!changedOnly || newer(i.version, i.installedVersion))).map(i => i.key) || []);
+    token.current = next?.token || null; setPreview(next); setSelected(next?.items.filter(i => selectAll && !i.error && (!changedOnly || newer(i.version, i.installedVersion))).map(i => i.key) || []);
   };
   const run = async (work: () => Promise<void>) => {
     setBusy(true); setError("");
@@ -72,10 +72,10 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
       showWebsiteIssue(step, e, source);
     }
   });
-  const readLocations = async (locations: string[]) => {
+  const readLocations = async (locations: string[], selectAll = true) => {
     if (!locations.length) return;
     setReport([]); setUpdates([]);
-    replacePreview(await request<Preview>("distribution.preview", { locations }));
+    replacePreview(await request<Preview>("distribution.preview", { locations }), false, selectAll);
   };
   const apply = () => run(async () => {
     if (!preview) return;
@@ -94,8 +94,9 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
     </div>)}</section>}
     <section className="hpp-import"><div><h2>從網址導入插件或訂閲列表</h2></div>
       <form className="hpp-distribution-location" onSubmit={e => { e.preventDefault(); void run(() => readLocations([location.trim()])); }}>
-        <input aria-label="插件或列表地址" placeholder="HTTPS 地址或本地 manifest.json 完整路徑" value={location} onChange={e => setLocation(e.target.value)} />
+        <input aria-label="插件或列表地址" placeholder="HTTPS 插件、ZIP 或目錄網址" value={location} onChange={e => setLocation(e.target.value)} />
         <button disabled={busy || !location.trim()}>讀取列表或插件</button>
+        <button type="button" disabled={busy} onClick={() => void run(() => readLocations(["https://raw.githubusercontent.com/guoapp-modules/index/main/index.json"], false))}>瀏覽小果模組目錄</button>
       </form>
       <div className="hpp-distribution-buttons"><label className="hpp-check"><input type="checkbox" checked={downgrade} disabled={busy} onChange={e => setDowngrade(e.target.checked)} />允許導入更低版本</label>
         <label className="hpp-check"><input type="checkbox" checked={installOnly} disabled={busy} onChange={e => setInstallOnly(e.target.checked)} />僅安裝，暫不啓用</label></div>
@@ -110,7 +111,7 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
       {busy && <button onClick={() => request.cancelAll()}>取消當前操作</button>}
     </section>
     <section className="plugin-local-import"><h2>本地檔案與開發調試</h2>      <div className="hpp-distribution-buttons">
-        <button className="primary" disabled={busy} onClick={() => void run(async () => readLocations(await invoke<string[]>("pick_plugin_files")))}>選擇插件檔案</button>
+        <button className="primary" disabled={busy} onClick={() => void run(async () => readLocations(await invoke<string[]>("pick_plugin_files")))} title="支援 JS、JSON 同小果 ZIP">選擇插件檔案</button>
         {platform === "android" && <button disabled={busy} onClick={() => void run(async () => setDirectoryFiles(await invoke<{ name: string; location: string }[]>("pick_plugin_directory")))}>選擇列表所在目錄</button>}
         <button disabled={busy || !plugins.length} onClick={() => void run(async () => {
           setReport([]); const result = await request<{ preview: Preview; statuses: UpdateStatus[] }>("updates.check", { ids: plugins.map(p => p.meta.id) });

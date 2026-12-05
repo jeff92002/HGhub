@@ -36,6 +36,17 @@ async fn serve(
             .body(Body::empty())
             .unwrap();
     }
+    if uri.path() == "/to-cdn.m3u8" {
+        return response.status(302)
+            .header("location", state.cross_origin.replace("/private", "/fixture.m3u8"))
+            .body(Body::empty()).unwrap();
+    }
+    if uri.path() == "/fixture.m3u8" {
+        return response.body(Body::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXTINF:1,\nasset.ts")).unwrap();
+    }
+    if uri.path() == "/pretend.m3u8" {
+        return response.body(Body::from("private non-playlist response")).unwrap();
+    }
     if uri.path() == "/cooldown" {
         return response
             .status(503)
@@ -590,5 +601,52 @@ async fn cache_respects_every_hops_headers_and_current_network_mode() {
         .await
         .unwrap_err();
     assert_eq!(err.code, "NETWORK");
+    server.abort();
+}
+
+#[tokio::test]
+async fn guo_manifest_hosts_apply_to_each_api_hop_and_log_the_plugin() {
+    let (base, fixture, server) = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let meta = Meta::parse(json!({"id":"guo.fixture","name":"Guo","protocol":1,"version":"1.0.0","allowInsecureHttp":true,"guoHosts":["127.0.0.1","*.example.test","DIRECT.TEST"]})).unwrap();
+    assert!(meta.allows_api_host("nested.media.example.test"));
+    assert!(meta.allows_api_host("direct.test"));
+    assert!(!meta.allows_api_host("example.test"));
+    assert!(!meta.allows_api_host("notexample.test"));
+    let network = Arc::new(Network::new(meta, dir.path().into(), Some(false), Default::default()).unwrap());
+    let request = |path: &str| network.fetch(Transfer::from_json(json!({"url":format!("{base}/{path}")})),CancellationToken::new());
+    assert_eq!(request("immediate").await.unwrap().json()["data"],"ready");
+    assert_eq!(request("cross-origin-redirect").await.unwrap_err().code,"NETWORK");
+    assert_eq!(fixture.seen.lock().unwrap().len(),2);
+    let log = network.guard.activity();
+    assert_eq!(log["blocked"][0]["domain"],"127.0.0.2");
+    assert_eq!(log["blocked"][0]["pluginId"],"guo.fixture");
+    assert_eq!(log["blocked"][0]["reason"],"小果模組未聲明網域");
+    server.abort();
+}
+
+#[tokio::test]
+async fn guo_playlist_only_returns_hls_and_keeps_credentials_off_cdns() {
+    let (base, fixture, server) = fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let meta = Meta::parse(json!({"id":"guo.test","name":"Guo","protocol":1,"version":"1.0.0","allowInsecureHttp":true,"guoHosts":["127.0.0.1"]})).unwrap();
+    let network = Network::new(meta,dir.path().into(),Some(false),Default::default()).unwrap();
+    let cancel = CancellationToken::new();
+    let result = network.guo_playlist(&json!({"url":format!("{base}/to-cdn.m3u8"),"referer":format!("{base}/private?key=secret"),"credentials":{"cookie":"name=secret"}}), &cancel).await.unwrap().json();
+    assert!(result["url"].as_str().unwrap().contains("127.0.0.2"));
+    assert!(result["playlist"].as_str().unwrap().starts_with("#EXTM3U"));
+    {
+        let seen = fixture.seen.lock().unwrap();
+        assert_eq!(seen.len(),2);
+        assert_eq!(seen[0].1["cookie"], "name=secret");
+        assert!(!seen[1].1.contains_key("cookie"));
+        assert_eq!(seen[1].1["referer"].to_str().unwrap(),format!("{base}/"));
+    }
+    let cdn = base.replace("127.0.0.1","127.0.0.2");
+    assert_eq!(network.guo_playlist(&json!({"url":format!("{cdn}/pretend.m3u8")}),&cancel).await.unwrap_err().code,"UPSTREAM_CHANGED");
+    assert_eq!(network.guo_playlist(&json!({"url":format!("{cdn}/private")}),&cancel).await.unwrap_err().code,"UNSUPPORTED");
+    let log=network.guard.activity();
+    assert!(log["recent"].as_array().unwrap().iter().any(|e| e["domain"]=="127.0.0.2" && e["purpose"]=="播放清單"));
+    assert_eq!(fixture.seen.lock().unwrap().len(),3);
     server.abort();
 }

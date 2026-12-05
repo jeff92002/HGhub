@@ -177,6 +177,22 @@
         storage:{async get(key){const r=await host("storage.get",{key});return r.found?r.value:undefined;},set:(key,value,options={})=>host("storage.set",{key,value,...options}),delete:key=>host("storage.delete",{key}),keys:(prefix="")=>host("storage.keys",{prefix}),clear:()=>host("storage.clear",{})},
         html:{parse(html){scope();return node(sync("html.parse",{html}));}}
       };
+      if (Array.isArray(meta.guoHosts)) {
+        const guoSync = (op, args) => { scope(); return sync(op, args); };
+        hg.guo = Object.freeze({
+          request: input => guoSync("guo.io.request", input),
+          playlist: input => guoSync("guo.io.playlist", input),
+          sleep: ms => guoSync("guo.io.sleep", {ms}),
+          loadState(key) {
+            const result = guoSync("guo.io.loadState", {key});
+            return result.found ? result.value : null;
+          },
+          saveState: (key, value) => guoSync("guo.io.saveState", {key, value}),
+          parseHtmlTree: text => guoSync("guo.parseHtmlTree", {text}),
+          gzip: data => guoSync("guo.gzip", {data}),
+          gunzip: data => guoSync("guo.gunzip", {data})
+        });
+      }
       function node(handle){return Object.freeze({get tag(){return sync("html.node",{handle,op:"tag"});},select:selector=>sync("html.node",{handle,op:"select",selector}).map(node),first(selector){return this.select(selector)[0]??null;},text:()=>sync("html.node",{handle,op:"text"}),ownText:()=>sync("html.node",{handle,op:"ownText"}),attr:name=>sync("html.node",{handle,op:"attr",name}),attrs:()=>sync("html.node",{handle,op:"attrs"}),html:()=>sync("html.node",{handle,op:"html"}),outerHtml:()=>sync("html.node",{handle,op:"outerHtml"}),parent(){const h=sync("html.node",{handle,op:"parent"});return h===null?null:node(h);},children:()=>sync("html.node",{handle,op:"children"}).map(node)});}
       factoryMode=true;try{plugin=await factory(hg);}finally{factoryMode=false;}
       if(!plugin||typeof plugin!=="object")throw new PluginError("INTERNAL","工廠必須返回插件對象");
@@ -224,7 +240,7 @@
     dispose(){for(const id of [...scopes.keys()])clean(id);current=null;if(typeof plugin?.dispose==="function")plugin.dispose();},
     pack,unpack
   };
-  function configEnv(meta,media,webLogin,appVersion){return {protocol:"1.0.0-dev",app:{name:"HGhub",version:appVersion},plugin:{id:meta.id,version:meta.version},platform:sync("env",{}).platform,locale:"zh-HK",features:webLogin?["charset.legacy","webview"]:["charset.legacy"],media};}
+  function configEnv(meta,media,webLogin,appVersion){return {protocol:"1.0.0-dev",app:{name:"HGhub",version:appVersion},plugin:{id:meta.id,version:meta.version},platform:sync("env",{}).platform,locale:"zh-HK",features:webLogin?["charset.legacy","forms.slider","webview"]:["charset.legacy","forms.slider"],media};}
   function structuredClone(v){return unpack(pack(v));}
   Object.assign(globalThis,{AbortSignal,AbortController,TextEncoder,TextDecoder,URL,URLSearchParams,setTimeout,clearTimeout,structuredClone,
     queueMicrotask:fn=>Promise.resolve().then(fn),

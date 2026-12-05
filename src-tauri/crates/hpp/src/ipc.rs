@@ -230,14 +230,17 @@ pub async fn dispatch(
                 .await?.json()
         }
         "call" => {
-            manager
-                .call(
-                    text(p, "id")?,
-                    text(p, "method")?,
-                    p["args"].clone(),
-                    text(p, "requestId")?.into(),
-                )
-                .await?
+            let method = text(p, "method")?;
+            let mut value = manager.call(text(p, "id")?, method, p["args"].clone(), text(p, "requestId")?.into()).await?;
+            // Only the native media session consumes an inline Guo key.
+            if method == "media.resolvePlayback" {
+                for stream in value["streams"].as_array_mut().into_iter().flatten() {
+                    if let Some(fields) = stream.as_object_mut() {
+                        fields.remove("guoHlsKey");
+                    }
+                }
+            }
+            value
         }
         "cancel" => {
             manager.cancel(text(p, "requestId")?).await;

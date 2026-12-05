@@ -62,6 +62,62 @@ fn image(o: &mut Map<String, Value>, key: &str, http: bool, path: &str) -> Resul
     }
     Ok(())
 }
+// A challenge contains two inline raster images. Remote URLs would bypass the media broker.
+fn slider_challenge(v: Value, path: &str) -> Result<Value> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let dims = [
+        "backgroundWidth",
+        "backgroundHeight",
+        "templateWidth",
+        "templateHeight",
+    ];
+    let imgs = ["backgroundImage", "templateImage"];
+    let mut allowed = Vec::from(dims);
+    allowed.extend(imgs);
+    let o = object(v, path, &allowed)?;
+    for key in dims {
+        if !o
+            .get(key)
+            .and_then(Value::as_u64)
+            .is_some_and(|n| (1..=4000).contains(&n))
+        {
+            return Err(bad(path, "拼圖尺寸超出範圍"));
+        }
+    }
+    if o["templateWidth"].as_u64() >= o["backgroundWidth"].as_u64()
+        || o["templateHeight"].as_u64() > o["backgroundHeight"].as_u64()
+    {
+        return Err(bad(path, "拼圖與背景尺寸不符"));
+    }
+    for key in imgs {
+        let uri = o.get(key).and_then(Value::as_str).unwrap_or_default();
+        let (mime, data) = uri
+            .split_once(',')
+            .ok_or_else(|| bad(path, "缺少拼圖影像"))?;
+        if data.len() > 1024 * 1024 {
+            return Err(bad(path, "拼圖影像超過上限"));
+        }
+        let bytes = STANDARD
+            .decode(data)
+            .map_err(|_| bad(path, "拼圖影像編碼無效"))?;
+        let valid = match mime {
+            "data:image/png;base64" => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "data:image/jpeg;base64" => bytes.starts_with(&[0xff, 0xd8, 0xff]),
+            "data:image/webp;base64" => {
+                bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP")
+            }
+            _ => false,
+        };
+        if !valid {
+            return Err(bad(path, "拼圖只接受 PNG、JPEG 或 WebP 點陣圖"));
+        }
+        let size = imagesize::blob_size(&bytes).map_err(|_| bad(path, "無效的拼圖圖片"))?;
+        if !(1..=4000).contains(&size.width) || !(1..=4000).contains(&size.height) {
+            return Err(bad(path, "拼圖實際尺寸超出範圍"));
+        }
+    }
+    Ok(Value::Object(o))
+}
 fn profile(v: Value, http: bool, path: &str, warnings: &mut Vec<String>) -> Result<Value> {
     let mut o = object(v, path, &["id", "name", "avatar", "description", "stats"])?;
     identifier(&o, "id", path)?;
@@ -100,6 +156,7 @@ fn form(v: Value, http: bool, path: &str, warnings: &mut Vec<String>) -> Result<
         .and_then(|v| v.as_array().cloned())
         .ok_or_else(|| bad(&format!("{path}.fields"), "必須為數組"))?;
     let mut keys = HashSet::new();
+    let mut has_slider = false;
     let mut out = Vec::new();
     // Fields are one atomic form, not independent content cards: never silently drop a
     // required credential or hidden challenge and then submit a different operation.
@@ -117,6 +174,7 @@ fn form(v: Value, http: bool, path: &str, warnings: &mut Vec<String>) -> Result<
                 "value",
                 "options",
                 "image",
+                "challenge",
             ],
         )?;
         let key = identifier(&f, "key", &p)?;
@@ -126,7 +184,15 @@ fn form(v: Value, http: bool, path: &str, warnings: &mut Vec<String>) -> Result<
         let kind = string(&f, "type", &p)?;
         if !matches!(
             kind.as_str(),
-            "text" | "password" | "email" | "number" | "otp" | "select" | "hidden" | "captcha"
+            "text"
+                | "password"
+                | "email"
+                | "number"
+                | "otp"
+                | "select"
+                | "hidden"
+                | "captcha"
+                | "slider"
         ) {
             return Err(bad(&format!("{p}.type"), "未知字段類型"));
         }
@@ -138,6 +204,18 @@ fn form(v: Value, http: bool, path: &str, warnings: &mut Vec<String>) -> Result<
         }
         if f.get("required").is_some_and(|v| !v.is_boolean()) {
             return Err(bad(&format!("{p}.required"), "必須為布爾值"));
+        }
+        let challenge = f.remove("challenge");
+        if kind == "slider" {
+            if has_slider {
+                return Err(bad(&p, "每份表單只可包含一個拼圖題"));
+            }
+            has_slider = true;
+            f.remove("value");
+            f.insert(
+                "challenge".into(),
+                slider_challenge(challenge.unwrap_or(Value::Null), &p)?,
+            );
         }
         image(&mut f, "image", http, &p)?;
         if kind == "select" || f.contains_key("options") {
@@ -301,4 +379,25 @@ pub(crate) fn validate_params(method: &str, params: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use serde_json::json;
+
+    #[test]
+    fn guo_slider_rejects_large_raster_hidden_by_small_layout() {
+        let mut header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        header.extend(20000u32.to_be_bytes());
+        header.extend(50u32.to_be_bytes());
+        let image = format!("data:image/png;base64,{}", STANDARD.encode(header));
+        let data = json!({"backgroundWidth":120,"backgroundHeight":50,
+            "templateWidth":24,"templateHeight":50,"backgroundImage":image,"templateImage":image});
+        assert!(slider_challenge(data, "test")
+            .unwrap_err()
+            .message
+            .contains("實際尺寸"));
+    }
 }

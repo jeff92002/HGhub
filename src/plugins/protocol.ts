@@ -15,6 +15,8 @@ export interface PluginMeta {
   defaultHeaders?: Record<string, string>; defaultRedirectHeaders?: string[];
   timeouts?: Partial<Record<"read" | "playback" | "login" | "transform", number>>;
   features?: string[]; requires?: { type: "feature" | "api"; name: string }[];
+  /** Generated for Guo API v1 modules by the importer. */
+  guoHosts?: string[]; guoMediaAuthPaths?: string[];
   allowInsecureHttp?: boolean; mature?: boolean; settings?: Setting[];
 }
 export type MediaType = "movie" | "series" | "anime" | "variety" | "documentary" | "short" | "live" | "other";
@@ -59,7 +61,11 @@ export interface Filter { id: string; label: string; options: FilterOption[]; mu
 export interface Category { id: string; label: string; children?: Category[]; filters?: Filter[]; sorts?: FilterOption[] }
 export interface Section { id: string; title?: string; layout: "banner" | "row" | "grid" | "list"; imageAspect?: "portrait" | "landscape"; items: MediaItem[]; more?: boolean }
 export interface Endpoint { id: string; label?: string; url: string }
-export interface FormField { key: string; type: "text" | "password" | "email" | "number" | "otp" | "select" | "hidden" | "captcha"; label?: string; placeholder?: string; required?: boolean; value?: string; options?: { value: string; label: string }[]; image?: ImageRef }
+export interface SliderChallenge {
+  backgroundImage: string; templateImage: string;
+  backgroundWidth: number; backgroundHeight: number; templateWidth: number; templateHeight: number;
+}
+export interface FormField { key: string; type: "text" | "password" | "email" | "number" | "otp" | "select" | "hidden" | "captcha" | "slider"; challenge?: SliderChallenge; label?: string; placeholder?: string; required?: boolean; value?: string; options?: { value: string; label: string }[]; image?: ImageRef }
 export interface Form { title?: string; description?: string; fields: FormField[]; submitLabel?: string }
 export interface UserProfile { id: string; name: string; avatar?: ImageRef; description?: string; stats?: Record<string, number> }
 export interface AuthMethod { id: string; label: string; form?: Form }

@@ -163,6 +163,7 @@ interface HostEnv {
 | 特性名 | 含义 |
 | --- | --- |
 | `webview` | 支持 `hg.webview`（[§12](#12-hgwebview可选)） |
+| `forms.slider` | 支援使用者手動完成圖片拼圖登入，欄位見[帳戶表單](06-capabilities.md#12-auth)。 |
 | `charset.legacy` | `TextDecoder`、`hg.codec.decodeText`、`hg.http` 的 `charset` 支持 GBK / GB18030 / Big5 / Shift_JIS / EUC-KR |
 | `transform.segment` | 支持对视频分片做资源变换（见 [05](05-content-model.md)） |
 | `format.dash` | 当前播放器与宿主 MPD/分段代理均支持 MPEG-DASH（见 09） |

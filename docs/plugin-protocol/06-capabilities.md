@@ -372,13 +372,18 @@ interface Form {
 
 interface FormField {
   key: string;
-  type: "text" | "password" | "email" | "number" | "otp" | "select" | "hidden" | "captcha";
+  type: "text" | "password" | "email" | "number" | "otp" | "select" | "hidden" | "captcha" | "slider";
   label?: string;
   placeholder?: string;
   required?: boolean;
   value?: string;                                // 预填值
   options?: { value: string; label: string }[];  // select
   image?: ImageRef;                              // captcha 的题面图片
+  challenge?: {                                  // slider 的本地拼图
+    backgroundImage: string; templateImage: string;
+    backgroundWidth: number; backgroundHeight: number;
+    templateWidth: number; templateHeight: number;
+  };
 }
 
 type AuthResult =
@@ -393,6 +398,8 @@ interface UserProfile {
   stats?: Record<string, number>;   // 展示用计数，键为展示标签，如 { "关注": 3 }
 }
 ```
+
+支援 `forms.slider` 的宿主會呈現可用滑鼠、觸控或鍵盤操作的拼圖。兩張圖片各為最多 1 MiB 的 Base64 文字，使用 PNG、JPEG 或 WebP 的 data URI；每份表單可包含一題，顯示尺寸及圖片實際寬高均為 1–4000 的整數，拼圖須能放入背景並可左右移動。使用者完成操作後，欄位值是 JSON 字串，包含背景及拼圖寬高、開始與結束時間（Unix 毫秒）及 `trackList`。每個點含 `type`（down、move、up）、`x`、`y` 和相對開始的毫秒數 `t`。需要這種題型的 HPP 插件可以先檢查 `hg.env.features` 或宣告 `requires`；由上游服務決定是否驗證成功。
 
 流程：
 

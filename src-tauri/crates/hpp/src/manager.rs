@@ -317,7 +317,7 @@ impl PluginManager {
             let supported = match r.r#type.as_str() {
                 "feature" if r.name == "webview" => self.web_login.is_some(),
                 "api" if r.name == "webview.open" => self.web_login.is_some(),
-                "feature" => r.name == "charset.legacy",
+                "feature" => matches!(r.name.as_str(), "charset.legacy" | "forms.slider"),
                 "api" => [
                     "http.fetch",
                     "storage.get",
@@ -584,6 +584,9 @@ impl PluginManager {
         let mut generation = uuid::Uuid::new_v4().to_string();
         if let Some(p) = &existing {
             let p = p.lock().await;
+            if meta.guo_hosts.is_some() != p.entry.meta.guo_hosts.is_some() {
+                return Err(PluginError::invalid("相同 ID 已用於另一種插件格式，無法覆蓋"));
+            }
             if expected_revision.is_some_and(|r| r != p.revision) {
                 return Err(PluginError::invalid("插件已變化，請重新檢查更新"));
             }
@@ -763,6 +766,37 @@ impl PluginManager {
         self.plugins.write().await.remove(id);
         self.save().await?;
         Ok(())
+    }
+    // Media credentials stay inside the owning worker. This entry is intentionally
+    // absent from public method discovery and plugins.call.
+    pub(crate) async fn guo_hls_key(
+        &self,
+        network: &Arc<Network>,
+        revision: &str,
+        epoch: u64,
+        params: Transfer,
+    ) -> Result<Vec<u8>> {
+        let plugin = self.get(&network.meta.id).await?;
+        let worker = {
+            let mut p = plugin.lock().await;
+            if !Arc::ptr_eq(network, &p.network) || p.revision != revision
+                || network.account_epoch() != epoch
+            {
+                return Err(PluginError::cancelled());
+            }
+            self.initialize(&mut p, false).await?
+        };
+        let key = worker.call(
+            uuid::Uuid::new_v4().to_string(), "guoHlsKey".into(), params,
+            network.meta.budget("media.resolvePlayback"),
+        ).await?;
+        if network.account_epoch() != epoch {
+            return Err(PluginError::cancelled());
+        }
+        match key {
+            Transfer::Bytes(data) if data.len() == 16 => Ok(data),
+            _ => Err(PluginError::new("UPSTREAM_CHANGED", "片源未傳回 16 位元組 HLS 金鑰")),
+        }
     }
     pub async fn call_transfer(
         &self,

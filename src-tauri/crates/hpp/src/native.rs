@@ -8,6 +8,7 @@ use rsa::{pkcs1::DecodeRsaPublicKey, pkcs8::DecodePublicKey, PublicKey};
 use serde_json::{json, Value};
 use sha2::Digest;
 use std::collections::HashMap;
+mod guo;
 mod logs;
 pub(crate) use logs::validation_log;
 pub use logs::Logs;
@@ -344,6 +345,20 @@ impl Native {
                     );
                 }
                 json!(s.finish())
+            }
+            "guo.parseHtmlTree" => {
+                if scope.is_empty() {
+                    return Err(PluginError::new("UNSUPPORTED", "HTML 解析需要活動調用"));
+                }
+                let html = string("text")?;
+                self.ensure_html_capacity(0, HTML_DOCUMENT_BASE_CHARGE + html.len())?;
+                return Ok(Transfer::String(guo::html_rows(&html)?));
+            }
+            "guo.gzip" | "guo.gunzip" => {
+                if scope.is_empty() {
+                    return Err(PluginError::new("UNSUPPORTED", "壓縮操作需要活動調用"));
+                }
+                return Ok(Transfer::Bytes(guo::gzip(bytes("data")?, op == "guo.gzip")?));
             }
             "html.parse" => {
                 if scope.is_empty() {

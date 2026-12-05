@@ -36,6 +36,11 @@ pub struct Meta {
     pub requires: Vec<Requirement>,
     #[serde(default)]
     pub allow_insecure_http: bool,
+    // Present only for API v1 compatibility modules. An empty list denies every API host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guo_hosts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guo_media_auth_paths: Vec<String>,
     #[serde(default)]
     pub mature: bool,
     #[serde(default)]
@@ -71,10 +76,45 @@ pub fn version(raw: &str) -> Result<[u64; 3]> {
     }
     Ok(out)
 }
+// Match key credentials on decoded path segments. Reject ambiguous normalization
+// (encoded separators, repeated escapes, dot or matrix segments) before sending
+// a credential; the upstream router may otherwise see a different path.
+fn guo_key_path(raw: &str) -> Option<std::borrow::Cow<'_, str>> {
+    let path = percent_encoding::percent_decode_str(raw).decode_utf8().ok()?;
+    if !raw.starts_with('/') || path.contains("//") || path.contains(['%', '\\', '?', '#', ';'])
+        || path.chars().any(char::is_control)
+        || raw.bytes().filter(|&b| b == b'/').count() != path.bytes().filter(|&b| b == b'/').count()
+        || path.split('/').any(|segment| matches!(segment, "." | ".."))
+    {
+        return None;
+    }
+    Some(path)
+}
+
 impl Meta {
     pub fn parse(v: Value) -> Result<Self> {
-        let m: Self = serde_json::from_value(v)
+        let mut m: Self = serde_json::from_value(v)
             .map_err(|e| PluginError::invalid(format!("插件元資訊無效：{e}")))?;
+        if let Some(hosts) = &mut m.guo_hosts {
+            if hosts.len() > 256 {
+                return Err(PluginError::invalid("小果模組最多可聲明 256 個網域"));
+            }
+            for rule in hosts.iter_mut() {
+                let raw = rule.trim();
+                let plain = raw.strip_prefix("*.").unwrap_or(raw);
+                let host = crate::domain_guard::normalize(plain)?;
+                *rule = if raw.starts_with("*.") { format!("*.{host}") } else { host };
+            }
+            hosts.sort_unstable();
+            hosts.dedup();
+        }
+        if !m.guo_media_auth_paths.is_empty()
+            && (m.guo_hosts.is_none()
+                || m.guo_media_auth_paths.len() > 64
+                || m.guo_media_auth_paths.iter().any(|path| path.len() > 1024 || guo_key_path(path).is_none()))
+        {
+            return Err(PluginError::invalid("小果媒體認證路徑無效"));
+        }
         let b = m.id.as_bytes();
         if b.is_empty()
             || b.len() > 64
@@ -135,6 +175,25 @@ impl Meta {
             }
         }
         Ok(m)
+    }
+    pub(crate) fn allows_api_host(&self, host: &str) -> bool {
+        let host = host.trim_end_matches('.');
+        self.guo_hosts.as_ref().is_none_or(|rules| rules.iter().any(|rule| {
+            rule == host || rule.strip_prefix('*').is_some_and(|suffix| host.ends_with(suffix))
+        }))
+    }
+    pub(crate) fn authorizes_guo_key(&self, url: &url::Url) -> bool {
+        if url.scheme() != "https" || !url.host_str().is_some_and(|host| self.allows_api_host(host)) {
+            return false;
+        }
+        let Some(path) = guo_key_path(url.path()) else { return false };
+        self.guo_media_auth_paths.iter().any(|prefix| {
+            guo_key_path(prefix).is_some_and(|prefix| {
+                path.strip_prefix(prefix.as_ref()).is_some_and(|tail| {
+                    tail.is_empty() || prefix.ends_with('/') || tail.starts_with('/')
+                })
+            })
+        })
     }
     pub fn budget(&self, method: &str) -> std::time::Duration {
         let (kind, default, max) = if method == "transformResource" {
@@ -579,6 +638,7 @@ pub fn playback(v: Value, http: bool, resolver: bool) -> Result<Value> {
                 "redirectHeaders",
                 "resolverHeaders",
                 "resolverId",
+                "guoHlsKey",
                 "transforms",
                 "external",
             ],
@@ -780,5 +840,33 @@ pub(crate) fn validate_result_with_warnings(
             "UNSUPPORTED",
             format!("尚未實現該返回類型校驗：{method}"),
         )),
+    }
+}
+
+#[cfg(test)]
+mod guo_key_path_tests {
+    use super::*;
+
+    #[test]
+    fn guo_key_credentials_use_unambiguous_https_paths_and_host_boundaries() {
+        let meta = |paths| Meta::parse(json!({
+            "id":"guo.scope", "protocol":1, "version":"1.0.0", "name":"Scope",
+            "guoHosts":["example.test"], "guoMediaAuthPaths":paths
+        }));
+        let module = meta(json!(["/api/key", "/other/keys/"])).unwrap();
+        let url = |tail: &str| url::Url::parse(&format!("https://example.test{tail}")).unwrap();
+        assert!(module.authorizes_guo_key(&url("/api/key")));
+        assert!(module.authorizes_guo_key(&url("/api/%6bey/part%20one?token=%252F")));
+        assert!(module.authorizes_guo_key(&url("/other/keys/7")));
+        for path in ["/api/keyring", "/api/key//child", "/api/key/test%2Fname",
+            "/api/key/%255cother", "/api/key/%00", "/api/key/%3bparam", "/api/key/%2e%2e/other"] {
+            assert!(!module.authorizes_guo_key(&url(path)), "{path}");
+        }
+        for raw in ["http://example.test/api/key", "https://other.test/api/key"] {
+            assert!(!module.authorizes_guo_key(&url::Url::parse(raw).unwrap()));
+        }
+        for prefix in ["/api%2fkey", "/api/%252e/", "/api/../key", "/api//key"] {
+            assert!(meta(json!([prefix])).is_err(), "{prefix}");
+        }
     }
 }

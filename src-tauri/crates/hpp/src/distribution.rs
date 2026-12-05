@@ -1,5 +1,6 @@
 //! Distribution is a host operation. Downloads never inherit a plugin's credentials.
 use super::*;
+use crate::guo_import;
 use std::path::Path;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
@@ -92,6 +93,8 @@ pub(super) struct Candidate {
     pub(super) origin: PluginOrigin,
     pub(super) code: Option<String>,
     pub(super) revision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guo_hashes: Option<guo_import::Digests>,
 }
 #[derive(Clone)]
 struct Pending {
@@ -258,8 +261,12 @@ fn utf8(bytes: Vec<u8>) -> Result<String> {
 fn manifest(text: &str) -> Result<Option<Value>> {
     match serde_json::from_str::<Value>(text) {
         Ok(v) => {
-            let entries = v["plugins"]
-                .as_array()
+            let entries =
+                if v["format"] == 1 && v["modules"].is_array() && v.get("plugins").is_none() {
+                    v["modules"].as_array()
+                } else {
+                    v["plugins"].as_array()
+                }
                 .ok_or_else(|| PluginError::invalid("JSON 檔案必須包含 plugins 數組"))?;
             if text.len() > MANIFEST_LIMIT || entries.len() > 500 {
                 return Err(PluginError::invalid("插件列表超過 1 MiB 或 500 個條目"));
@@ -368,19 +375,20 @@ impl PluginManager {
             net.with_guard(self.domain_guard.clone())
         })
     }
-    async fn load_document(
+    async fn load_bytes(
         &self,
         location: &str,
         manifest: Option<&str>,
+        limit: usize,
         cancel: &CancellationToken,
-    ) -> Result<Document> {
+    ) -> Result<(Vec<u8>, String)> {
         if cancel.is_cancelled() {
             return Err(PluginError::cancelled());
         }
         if remote(location) {
             validate_distribution_location(location)?;
             let network = Arc::new(self.distribution_network()?);
-            let response = network.fetch(Transfer::from_json(json!({"url":location,"responseType":"bytes","credentials":"omit","maxBytes":JS_LIMIT,"retry":0})), cancel.clone()).await?;
+            let response = network.fetch(Transfer::from_json(json!({"url":location,"responseType":"bytes","credentials":"omit","maxBytes":limit,"retry":0})), cancel.clone()).await?;
             let meta = response.json();
             if meta["ok"] != true {
                 return Err(PluginError::new(
@@ -392,28 +400,22 @@ impl PluginManager {
                 .field("data")
                 .ok_or_else(|| PluginError::internal("下載缺少內容"))?
                 .bytes()?;
-            Ok(Document {
-                text: utf8(bytes)?,
-                final_location: meta["url"].as_str().unwrap_or(location).into(),
-            })
+            Ok((bytes, meta["url"].as_str().unwrap_or(location).into()))
         } else if location.starts_with("content://") {
             let reader = self
                 .document_reader
                 .clone()
                 .ok_or_else(|| PluginError::new("UNSUPPORTED", "當前宿主不支持檔案提供者地址"))?;
             let owned = location.to_string();
-            let read = tokio::task::spawn_blocking(move || reader.read(&owned, JS_LIMIT));
+            let read = tokio::task::spawn_blocking(move || reader.read(&owned, limit));
             let bytes = tokio::select! {
                 _ = cancel.cancelled() => return Err(PluginError::cancelled()),
                 result = read => result.map_err(|_| PluginError::internal("讀取所選檔案失敗"))??,
             };
-            if bytes.len() > JS_LIMIT {
-                return Err(PluginError::invalid("插件檔案超過 2 MiB"));
+            if bytes.len() > limit {
+                return Err(PluginError::invalid("插件檔案超過大小限制"));
             }
-            Ok(Document {
-                text: utf8(bytes)?,
-                final_location: location.into(),
-            })
+            Ok((bytes, location.into()))
         } else {
             use std::io::Read;
             let path = Path::new(location);
@@ -449,16 +451,73 @@ impl PluginManager {
             }
             let mut bytes = vec![];
             std::fs::File::open(&path)?
-                .take((JS_LIMIT + 1) as u64)
+                .take((limit + 1) as u64)
                 .read_to_end(&mut bytes)?;
+            if bytes.len() > limit {
+                return Err(PluginError::invalid("插件檔案超過大小限制"));
+            }
+            Ok((bytes, path.to_string_lossy().into_owned()))
+        }
+    }
+    async fn load_document(
+        &self,
+        location: &str,
+        parent: Option<&str>,
+        hashes: Option<&guo_import::Digests>,
+        cancel: &CancellationToken,
+    ) -> Result<Document> {
+        let limit = if hashes.is_some() {
+            guo_import::METADATA_LIMIT
+        } else {
+            guo_import::PACKAGE_LIMIT
+        };
+        let (bytes, final_location) = self.load_bytes(location, parent, limit, cancel).await?;
+        if let Some(hashes) = hashes {
+            hashes.verify_manifest(&bytes)?;
+        }
+        let text = if hashes.is_none() && bytes.starts_with(b"PK\x03\x04") {
+            let unpack = tokio::task::spawn_blocking(move || guo_import::from_zip(bytes, JS_LIMIT));
+            tokio::select! {
+                _ = cancel.cancelled() => return Err(PluginError::cancelled()),
+                result = unpack => result.map_err(|_| PluginError::internal("讀取小果 ZIP 失敗"))??,
+            }
+        } else {
             if bytes.len() > JS_LIMIT {
                 return Err(PluginError::invalid("插件檔案超過 2 MiB"));
             }
-            Ok(Document {
-                text: utf8(bytes)?,
-                final_location: path.to_string_lossy().into_owned(),
-            })
-        }
+            let text = utf8(bytes)?;
+            let metadata =
+                if text.len() <= guo_import::METADATA_LIMIT && text.trim_start().starts_with('{') {
+                    serde_json::from_str::<Value>(&text).ok().filter(|v| {
+                        v.get("runtime").is_some()
+                            && v.get("api").is_some()
+                            && v.get("plugins").is_none()
+                    })
+                } else {
+                    None
+                };
+            match metadata {
+                Some(metadata) => {
+                    let main =
+                        resolve_entry(&final_location, "main.js", self.document_reader.as_deref())?;
+                    let (script, _) = self
+                        .load_bytes(&main, Some(&final_location), JS_LIMIT, cancel)
+                        .await?;
+                    if let Some(hashes) = hashes {
+                        hashes.verify_main(&script)?;
+                    }
+                    guo_import::source(metadata, &script, JS_LIMIT)?
+                }
+                None if hashes.is_some() => {
+                    return Err(PluginError::invalid("目錄條目不是小果模組清單"))
+                }
+                None => text,
+            }
+        };
+        Ok(Document {
+            text,
+            final_location,
+        })
     }
     pub(super) async fn inspect_document(code: &str) -> Result<Meta> {
         let copy = code.to_string();
@@ -476,35 +535,51 @@ impl PluginManager {
         if let Some(list) = manifest(&document.text)? {
             let mut items = vec![];
             // This display label is copied into every installed plugin origin.
-            let manifest_name = list["name"]
-                .as_str()
-                .map(|s| s.chars().take(60).collect::<String>());
-            for entry in list["plugins"].as_array().unwrap() {
+            let guo = list.get("plugins").is_none();
+            let list_name = if guo {
+                Some("小果模組目錄")
+            } else {
+                list["name"].as_str()
+            };
+            let manifest_name = list_name.map(|s| s.chars().take(60).collect::<String>());
+            for entry in list[if guo { "modules" } else { "plugins" }]
+                .as_array()
+                .unwrap()
+            {
                 if cancel.is_cancelled() {
                     return Err(PluginError::cancelled());
                 }
-                let id = entry["id"].as_str().unwrap_or("").to_string();
+                let id = if guo {
+                    guo_import::plugin_id(&entry["id"]).unwrap_or_default()
+                } else {
+                    entry["id"].as_str().unwrap_or("").to_string()
+                };
                 let name = entry["name"].as_str().unwrap_or("").to_string();
                 let version = entry["version"].as_str().unwrap_or("").to_string();
                 let base = document.final_location.clone();
-                let reference = entry["url"].as_str().unwrap_or("").to_string();
+                let reference = if guo {
+                    guo_import::index_source(entry, &base).map(|(url, hashes)| (url, Some(hashes)))
+                } else {
+                    Ok((entry["url"].as_str().unwrap_or("").to_string(), None))
+                };
                 let reader = self.document_reader.clone();
                 let identity = json!({"id":id,"name":name,"version":version,"protocol":1});
                 let resolve = tokio::task::spawn_blocking(move || {
                     // Reuse exactly the plugin's identity and version validation rules.
                     Meta::parse(identity)?;
+                    let (reference, hashes) = reference?;
                     if reference.is_empty() {
                         return Err(PluginError::invalid("列表條目缺少 url"));
                     }
-                    resolve_entry(&base, &reference, reader.as_deref())
+                    resolve_entry(&base, &reference, reader.as_deref()).map(|url| (url, hashes))
                 });
                 let parsed = tokio::select! {
                     _ = cancel.cancelled() => return Err(PluginError::cancelled()),
                     result = resolve => result.map_err(|_| PluginError::internal("解析列表條目失敗"))?,
                 };
-                let (source, error) = match parsed {
-                    Ok(v) => (v, None),
-                    Err(e) => (String::new(), Some(e)),
+                let (source, guo_hashes, error) = match parsed {
+                    Ok((url, hashes)) => (url, hashes, None),
+                    Err(e) => (String::new(), None, Some(e)),
                 };
                 let installed_version = if let Some(p) = installed.get(&id) {
                     Some(p.lock().await.entry.meta.version.clone())
@@ -516,7 +591,11 @@ impl PluginManager {
                         key: uuid::Uuid::new_v4().to_string(),
                         id: id.clone(),
                         name,
-                        description: entry["description"].as_str().unwrap_or("").into(),
+                        description: if guo && entry["adult"] == true {
+                            format!("限制級 · {}", entry["description"].as_str().unwrap_or(""))
+                        } else {
+                            entry["description"].as_str().unwrap_or("").into()
+                        },
                         version: version.clone(),
                         source: source.clone(),
                         error,
@@ -529,11 +608,12 @@ impl PluginManager {
                         manifest_name: manifest_name.clone(),
                     },
                     code: None,
+                    guo_hashes,
                     revision: None,
                 });
             }
             Ok((
-                list["name"].as_str().unwrap_or("插件列表").into(),
+                list_name.unwrap_or("插件列表").into(),
                 list["description"].as_str().unwrap_or("").into(),
                 items,
             ))
@@ -562,6 +642,7 @@ impl PluginManager {
                     manifest_name: None,
                 },
                 code: Some(document.text),
+                guo_hashes: None,
                 revision: None,
             };
             Ok((meta.name, meta.description, vec![item]))
@@ -583,7 +664,9 @@ impl PluginManager {
         let single = locations.len() == 1;
         for location in locations {
             let result: Result<_> = async {
-                let document = self.load_document(&location, None, &op.cancel).await?;
+                let document = self
+                    .load_document(&location, None, None, &op.cancel)
+                    .await?;
                 let location = if remote(&location) {
                     location.clone()
                 } else {
@@ -641,6 +724,7 @@ impl PluginManager {
                         manifest_name: None,
                     },
                     code: None,
+                    guo_hashes: None,
                     revision: None,
                 }),
             }
@@ -719,6 +803,7 @@ impl PluginManager {
                         self.load_document(
                             &candidate.origin.location,
                             candidate.origin.manifest.as_deref(),
+                            candidate.guo_hashes.as_ref(),
                             &op.cancel,
                         )
                         .await?
@@ -816,7 +901,7 @@ impl PluginManager {
                 .manifest
                 .as_ref()
                 .ok_or_else(|| PluginError::invalid("缺少來源列表"))?;
-            let document = self.load_document(location, None, cancel).await?;
+            let document = self.load_document(location, None, None, cancel).await?;
             if manifest(&document.text)?.is_none() {
                 return Err(PluginError::invalid("來源列表已不再是 JSON 插件列表"));
             }
@@ -839,6 +924,7 @@ impl PluginManager {
                 .load_document(
                     &next_origin.location,
                     next_origin.manifest.as_deref(),
+                    candidate.guo_hashes.as_ref(),
                     cancel,
                 )
                 .await?
@@ -846,7 +932,7 @@ impl PluginManager {
             (code, Some(candidate.info.version))
         } else {
             (
-                self.load_document(&origin.location, None, cancel)
+                self.load_document(&origin.location, None, None, cancel)
                     .await?
                     .text,
                 None,
@@ -880,6 +966,7 @@ impl PluginManager {
                 next_origin
             },
             code: Some(code),
+            guo_hashes: None,
             revision: Some(revision),
         }))
     }
@@ -1024,12 +1111,7 @@ mod tests {
         assert!(validate_update_location("//files.example/catalog/update.js", false).is_err());
         assert!(validate_update_location("updates/plugin.js", true).is_err());
         assert_eq!(
-            resolve_entry(
-                "https://plugins.example/manifest.json",
-                "plugin.js",
-                None,
-            )
-            .unwrap(),
+            resolve_entry("https://plugins.example/manifest.json", "plugin.js", None,).unwrap(),
             "https://plugins.example/plugin.js"
         );
         assert!(resolve_entry(
@@ -1105,6 +1187,7 @@ mod tests {
                 manifest_name: None,
             },
             code: Some("export const meta = {};".into()),
+            guo_hashes: None,
             revision: None,
         };
         assert!(validate_candidate_transport(&candidate, false).is_err());

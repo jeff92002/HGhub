@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { onPluginAuthFailure, openPluginLink, pluginCommand, pluginError, releaseMedia, type InstalledPlugin } from "./client";
 import type { AuthMethod, AuthResult, Form, ImageRef, PluginFailure, UserProfile } from "./protocol";
+import SliderField from "./SliderField";
 import { usePluginRequests } from "./usePluginRequests";
 
 type Action = { id: string; label: string; description?: string; form: Form };
@@ -12,7 +13,7 @@ function initialValues(form: Form | undefined, previous: Record<string, string> 
   // Explicit next-step defaults can rotate hidden challenges. Other prior fields survive.
   return Object.fromEntries([
     ...Object.entries(previous),
-    ...(form?.fields || []).map(f => [f.key, f.value ?? (Object.prototype.hasOwnProperty.call(previous, f.key) ? previous[f.key] : "")]),
+    ...(form?.fields || []).map(f => [f.key, f.type === "slider" ? "" : f.value ?? (Object.prototype.hasOwnProperty.call(previous, f.key) ? previous[f.key] : "")]),
   ]);
 }
 function useFormImages(id: string, refs: ImageRef[]) {
@@ -31,6 +32,7 @@ function useFormImages(id: string, refs: ImageRef[]) {
 
 export default function PluginForms({ plugin }: { plugin: InstalledPlugin }) {
   const request = usePluginRequests(), fieldId = useId(), generation = useRef(0), authEpoch = useRef(0);
+  const formRevision = useRef(0);
   const [methods, setMethods] = useState<Methods>({ methods: [] }), [actions, setActions] = useState<Action[]>([]);
   const [profile, setProfile] = useState<UserProfile | null>(null), [target, setTarget] = useState<Target | null>(null);
   const [values, setValues] = useState<Record<string, string>>({}), [error, setError] = useState("");
@@ -74,6 +76,7 @@ export default function PluginForms({ plugin }: { plugin: InstalledPlugin }) {
       const result = await request<AuthResult | ActionResult>("form.submit", { id: plugin.meta.id, target: { kind: chosen.kind, id: chosen.id }, values: submitted });
       if (n !== generation.current) return;
       if (result.status === "next") {
+        formRevision.current++;
         setTarget({ ...chosen, form: result.form });
         setValues(initialValues(result.form, submitted));
       } else {
@@ -86,6 +89,7 @@ export default function PluginForms({ plugin }: { plugin: InstalledPlugin }) {
     } finally { if (n === generation.current) setBusy(false); }
   };
   const choose = (chosen: Target) => {
+    formRevision.current++;
     setTarget(chosen); setValues(initialValues(chosen.form)); setError(""); setNotice("");
     if (!chosen.form) void submit(chosen, {});
   };
@@ -123,6 +127,7 @@ export default function PluginForms({ plugin }: { plugin: InstalledPlugin }) {
         const id = `${fieldId}-${i}`, value = values[field.key] ?? "";
         const image = field.image ? images[imageIndex++] : undefined;
         if (field.type === "hidden") return <input key={field.key} type="hidden" value={value} readOnly />;
+        if (field.type === "slider" && field.challenge) return <SliderField key={field.key + ":" + formRevision.current} challenge={field.challenge} label={field.label || "拖動拼圖完成驗證"} disabled={busy} onValue={track => setValues(old => ({ ...old, [field.key]: track }))} />;
         return <div className="hpp-form-field" key={field.key}><label htmlFor={id}>{field.label || field.key}{field.required && <span aria-hidden="true"> *</span>}</label>
           {image && <img className="hpp-captcha" src={image} alt={field.label ? `${field.label}題面` : "驗證碼題面"} />}
           {field.type === "select" ? <select id={id} aria-label={field.label || field.key} disabled={busy} required={field.required} value={value} onChange={e => setValues(old => ({ ...old, [field.key]: e.target.value }))}><option value="">請選擇</option>{field.options?.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select> : <input id={id} aria-label={field.label || field.key} disabled={busy} required={field.required} value={value} placeholder={field.placeholder} type={field.type === "password" || field.type === "email" || field.type === "number" ? field.type : "text"} step={field.type === "number" ? "any" : undefined} inputMode={field.type === "otp" ? "numeric" : undefined} autoComplete="off" onChange={e => setValues(old => ({ ...old, [field.key]: e.target.value }))} />}

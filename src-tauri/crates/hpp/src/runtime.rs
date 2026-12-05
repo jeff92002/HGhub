@@ -25,6 +25,7 @@ use std::{
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit, Semaphore};
 use tokio_util::sync::CancellationToken;
 
+mod guo;
 mod result;
 
 const PRELUDE: &str = include_str!("prelude.js");
@@ -136,6 +137,12 @@ enum HostMessage {
 
 
 type Tokens = Arc<Mutex<HashMap<String, CancellationToken>>>;
+#[derive(Clone, Copy)]
+struct CallDeadline {
+    end: Instant,
+    playback: bool,
+}
+
 struct Engine {
     api: Persistent<Object<'static>>,
     factory: RefCell<Option<Persistent<Function<'static>>>>,
@@ -147,7 +154,7 @@ struct Engine {
     finished: Rc<RefCell<Vec<(String, Result<Transfer>)>>>,
     slice: Rc<RefCell<Instant>>,
     initialization_deadline: Rc<RefCell<Option<Instant>>>,
-    call_deadlines: Rc<RefCell<HashMap<String, Instant>>>,
+    call_deadlines: Rc<RefCell<HashMap<String, CallDeadline>>>,
     shutdown: Arc<AtomicBool>,
     initialized: Cell<bool>,
     disposing: Rc<Cell<bool>>,
@@ -156,6 +163,9 @@ struct Engine {
 }
 impl Engine {
     fn new(logs: Logs, tokens: Tokens, shutdown: Arc<AtomicBool>) -> Result<Self> {
+        Self::with_guo(logs, tokens, shutdown, None)
+    }
+    fn with_guo(logs: Logs, tokens: Tokens, shutdown: Arc<AtomicBool>, io: Option<guo::GuoIo>) -> Result<Self> {
         let runtime = Runtime::new().map_err(|e| PluginError::internal(e.to_string()))?;
         runtime.set_memory_limit(QUICKJS_MEMORY_LIMIT);
         runtime.set_max_stack_size(1024 * 1024);
@@ -166,7 +176,7 @@ impl Engine {
         let finished = Rc::new(RefCell::new(Vec::new()));
         let slice = Rc::new(RefCell::new(Instant::now()));
         let initialization_deadline = Rc::new(RefCell::new(None::<Instant>));
-        let call_deadlines = Rc::new(RefCell::new(HashMap::<String, Instant>::new()));
+        let call_deadlines = Rc::new(RefCell::new(HashMap::<String, CallDeadline>::new()));
         let disposing = Rc::new(Cell::new(false));
         let owner = Rc::new(RefCell::new(String::new()));
         let interrupted = Arc::new(AtomicBool::new(false));
@@ -183,7 +193,7 @@ impl Engine {
                 let active_call_expired = call_deadlines
                     .borrow()
                     .get(owner.borrow().as_str())
-                    .is_some_and(|deadline| Instant::now() >= *deadline);
+                    .is_some_and(|deadline| Instant::now() >= deadline.end);
                 let stop = slice.borrow().elapsed() > Duration::from_secs(1)
                     || !disposing.get()
                         && (shutdown.load(Ordering::Relaxed)
@@ -201,13 +211,34 @@ impl Engine {
         let api = context
             .with(|ctx| -> rquickjs::Result<Persistent<Object<'static>>> {
                 let n = native.clone();
+                let io_tokens = tokens.clone();
+                let io_deadlines = call_deadlines.clone();
+                let io_slice = slice.clone();
+                let io_budget = host_operations.clone();
                 ctx.globals().set(
                     "__hppSync",
                     Function::new(
                         ctx.clone(),
                         move |op: String, raw: JsValue, scope: String| -> String {
-                            let result = result::arguments(raw)
-                                .and_then(|(params, _)| n.borrow_mut().sync(&op, params, &scope));
+                            let result = result::arguments(raw).and_then(|(params, bytes)| {
+                                let Some(operation) = op.strip_prefix("guo.io.") else {
+                                    return n.borrow_mut().sync(&op, params, &scope);
+                                };
+                                let io = io.as_ref().ok_or_else(|| PluginError::new("UNSUPPORTED", "小果模組接口未啟用"))?;
+                                let deadline = *io_deadlines.borrow().get(&scope).ok_or_else(PluginError::cancelled)?;
+                                if operation == "playlist" && !deadline.playback {
+                                    return Err(PluginError::new("UNSUPPORTED", "只有播放解析可讀取 HLS 清單"));
+                                }
+                                let token = io_tokens.lock().unwrap().get(&scope).cloned().ok_or_else(PluginError::cancelled)?;
+                                // Sync calls cannot overlap in this VM. Async bridge IDs are numeric.
+                                io_budget.borrow_mut().reserve("guo-sync", &scope, bytes)?;
+                                let start = Instant::now();
+                                let result = io.run(operation, params, deadline.end, token);
+                                // Waiting for I/O consumes the call's wall-clock budget, not its JS CPU slice.
+                                *io_slice.borrow_mut() += start.elapsed();
+                                io_budget.borrow_mut().release("guo-sync");
+                                result
+                            });
                             response(result)
                         },
                     )?,
@@ -464,7 +495,7 @@ impl Engine {
     fn set_call_deadline(&self, id: &str, deadline: Option<Instant>) {
         let mut deadlines = self.call_deadlines.borrow_mut();
         if let Some(deadline) = deadline {
-            deadlines.insert(id.to_string(), deadline);
+            deadlines.insert(id.to_string(), CallDeadline { end: deadline, playback: false });
         } else {
             deadlines.remove(id);
         }
@@ -607,6 +638,11 @@ impl Worker {
         let thread_fault = fault.clone();
         let thread_name = format!("hpp:{}", meta.id);
         let thread_media = media.clone();
+        let guo_io = meta.guo_hosts.as_ref().map(|_| guo::GuoIo {
+            runtime: tokio::runtime::Handle::current(),
+            store: store.clone(),
+            network: network.clone(),
+        });
         let run_worker = move || {
             let rt = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
@@ -620,7 +656,7 @@ impl Worker {
             };
             let run = async move {
                 let make = || {
-                    let e = Engine::new(logs.clone(), token_map.clone(), stop.clone())?;
+                    let e = Engine::with_guo(logs.clone(), token_map.clone(), stop.clone(), guo_io.clone())?;
                     if e.inspect(&source)? != meta {
                         return Err(PluginError::invalid("插件身份或設定與安裝時不一致"));
                     }
@@ -725,7 +761,10 @@ impl Worker {
                             continue;
                         }
                         let id = c.id.clone();
-                        engine.set_call_deadline(&id, Some(c.deadline));
+                        engine.call_deadlines.borrow_mut().insert(id.clone(), CallDeadline {
+                            end: c.deadline,
+                            playback: c.method == "media.resolvePlayback",
+                        });
                         let result = engine.invoke(
                             "start",
                             (
@@ -905,7 +944,11 @@ impl Worker {
                         let network = network.clone();
                         let done = done_tx.clone();
                         let epoch = generation;
-                        tokio::spawn(async move {
+                        // Keep all HTTP futures and pooled connections of a synchronous
+                        // module off the JS thread, including ordinary async HPP calls.
+                        let runtime = guo_io.as_ref().map(|io| io.runtime.clone())
+                            .unwrap_or_else(tokio::runtime::Handle::current);
+                        runtime.spawn(async move {
                             let result = async {
                                 if op == "http" {
                                     network.fetch(params, cancel.clone()).await

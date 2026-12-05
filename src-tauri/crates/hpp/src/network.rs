@@ -25,6 +25,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 mod api;
+mod guo_playlist;
 pub use api::Queue;
 const MAX_COOKIE_COUNT: usize = 3000;
 const MAX_COOKIE_NAME_VALUE_BYTES: usize = 4096;
@@ -255,6 +256,11 @@ impl Network {
     }
     fn advance_cookie_generation(&self) {
         self.cookie_generation.fetch_add(1, Ordering::AcqRel);
+    }
+    pub(crate) fn authorize_inline_key(&self, raw: &str) -> Result<()> {
+        let target = self.target(raw)?;
+        let host = target.host_str().ok_or_else(|| PluginError::invalid("無效 HLS 金鑰網址"))?;
+        self.guard.authorize(&self.meta.id, &self.meta.name, host, "模組提供的 HLS 金鑰")
     }
     pub fn target(&self, raw: &str) -> Result<Url> {
         crate::model::url(raw, self.meta.allow_insecure_http, false)?;

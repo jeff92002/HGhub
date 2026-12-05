@@ -159,8 +159,12 @@ impl Network {
             Queue::Key => "媒體金鑰",
             Queue::Media => "影音",
         };
-        let decision = self.guard.authorize(
-            self.host_owner.unwrap_or(&self.meta.id), &self.meta.name, host, purpose,
+        // Plugin API traffic is restricted to the module's declared destinations on
+        // every hop. Media CDNs are subject to the normal player/domain policy.
+        let declared = !matches!(queue, Queue::Api | Queue::Endpoint)
+            || self.meta.allows_api_host(host);
+        let decision = self.guard.plugin_domain_decision(
+            self.host_owner.unwrap_or(&self.meta.id), &self.meta.name, host, purpose, declared,
         );
         self.record_connection(host, purpose, decision.is_err());
         decision?;

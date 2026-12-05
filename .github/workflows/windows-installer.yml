@@ -39,6 +39,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Test the plugin host
         run: cargo test --locked --manifest-path src-tauri/crates/hpp/Cargo.toml
+      - name: Verify HGhub and Guo playback on Windows
+        run: |
+          cargo build --locked --manifest-path src-tauri/crates/hpp/Cargo.toml --example dev_host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-plugins.mjs --guo
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-plugins.mjs --guo-slider
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-plugins.mjs --guo-key-auth
+        shell: pwsh
       - name: Build x64 NSIS installer
         run: pnpm tauri build --target x86_64-pc-windows-msvc --bundles nsis
       - name: Verify Windows update file handling

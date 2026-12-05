@@ -3,6 +3,7 @@ mod content;
 pub mod capabilities;
 pub mod error;
 mod forms;
+mod guo_import;
 pub mod ipc;
 pub mod library;
 pub mod manager;

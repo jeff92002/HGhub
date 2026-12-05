@@ -58,7 +58,7 @@ pub async fn pick_plugin_files(app: tauri::AppHandle) -> Result<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         app.dialog()
             .file()
-            .add_filter("HPP 插件或列表", &["js", "mjs", "json"])
+            .add_filter("HPP 插件、小果 ZIP 或列表", &["js", "mjs", "json", "zip"])
             .blocking_pick_files()
             .unwrap_or_default()
             .into_iter()

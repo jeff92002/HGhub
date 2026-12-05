@@ -19,6 +19,7 @@ import { testPluginBrowsing } from "./test-plugin-browsing.mjs";
 import { testResolverPreferences } from "./test-plugin-resolver-preferences.mjs";
 import { testWatchExperience } from "./test-watch-experience.mjs";
 import { testFrontend } from "./test-frontend.mjs";
+import { testGuoModules } from "./test-guo-modules.mjs";
 import { testWebsiteSource } from "./test-website-source.mjs";
 import { testPreferences } from "./test-preferences.mjs";
 
@@ -85,6 +86,7 @@ try {
       return res.end();
     }
     const content = distributionFiles.get(pathname);
+    if (typeof content === "function") return content(req, res);
     res.writeHead(content === undefined ? 404 : 200, { "Content-Type": "application/octet-stream" });
     res.end(content);
   });
@@ -115,7 +117,15 @@ try {
   await page.route("**/*", route => { const url = route.request().url(); if (url.includes("/__hpp_test_ipc") || new URL(url).hostname === "127.0.0.1") return route.fallback(); report.external.push(url); return route.abort(); });
   if (!process.argv.includes("--frontend") && !process.argv.includes("--experience")) await page.addInitScript(() => { if (!localStorage.getItem("hpp.preferences")) localStorage.setItem("hpp.preferences", JSON.stringify({ homeMode: "multiple", homeIds: [], autoNext: false })); });
   await page.goto(`${ui}tests/plugins.html`);
-  if (process.argv.includes("--website-source")) {
+  if (process.argv.includes("--guo-key-auth")) {
+    const { testGuoKeyAuth } = await import("./test-guo-key-auth.mjs");
+    await testGuoKeyAuth({dispatch, distributionBase, distributionFiles, distributionRequests, report});
+  } else if (process.argv.includes("--guo-slider")) {
+    const { testGuoSlider } = await import("./test-guo-slider.mjs");
+    await testGuoSlider({page, dispatch, report});
+  } else if (process.argv.includes("--guo")) {
+    await testGuoModules({page, dispatch, root, data, base, distributionBase, distributionFiles, distributionRequests, clip, initialization, fragment, report});
+  } else if (process.argv.includes("--website-source")) {
     await testWebsiteSource({page, distributionFiles, distributionBase, distributionRequests, clip, dispatch, report});
   } else if (process.argv.includes("--preferences")) {
     await testPreferences({ page, browser, dispatch, base, ui, output, report });
