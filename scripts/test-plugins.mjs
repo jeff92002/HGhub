@@ -286,10 +286,9 @@ try {
   await leavePlayer(page);
   await rail.getByRole("button", { name: "分類", exact: true }).click();
   await page.getByRole("button", { name: /分類中的虛構短劇/ }).waitFor();
-  await page.locator('.hg-options summary').first().click();
   await page.getByLabel("2026", { exact: true }).check();
   await page.getByRole("button", { name: /篩選後的虛構短劇/ }).waitFor();
-  await page.getByLabel("分類排序", { exact: true }).selectOption("latest");
+  await page.getByRole("button",{name:"最新",exact:true}).click();
   await page.getByText("最新", { exact: true }).last().waitFor();
   await page.screenshot({ path: join(output, "plugin-category.png") });
   const searchRules = await page.evaluate(async () => {
@@ -567,6 +566,8 @@ try {
   await installedTab(page);
   await distributed.getByText("已就緒", { exact: true }).waitFor({ state: "attached" });
   await rail.getByRole("button", { name: "設定", exact: true }).click();
+  await page.getByRole("button",{name:"立即檢查插件更新",exact:true}).click();
+  await page.getByRole("status").filter({hasText:/已是最新/}).waitFor();
   for (const name of ["啓動時自動檢查插件更新", "自動安裝插件更新"]) {
     const toggle = page.getByRole("button", { name, exact: true });
     if (await toggle.getAttribute('aria-pressed') !== 'true') await toggle.click();

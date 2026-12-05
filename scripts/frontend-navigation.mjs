@@ -1,7 +1,5 @@
 export async function selectCategorySource(page, name) {
   await page.getByRole("navigation", { name: "主導航" }).getByRole("button", { name: "分類", exact: true }).click();
-  const sourceMenu = page.getByRole("button", { name: /^片源 · / });
-  if (await sourceMenu.getAttribute("aria-expanded") === "false") await sourceMenu.click();
   const source = page.getByRole("navigation", { name: "分類片源" }).getByRole("button", { name, exact: true });
   if (await source.getAttribute("aria-pressed") !== "true") await source.click();
 }

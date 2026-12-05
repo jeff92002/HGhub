@@ -13,7 +13,7 @@ import { useHost } from "./HostContext";
 import { BrowseFrame, Notice } from "./BrowsePages";
 import { pluginError } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
-import type { UpdatePolicy } from "./updateClient";
+import type { UpdatePolicy, UpdateState } from "./updateClient";
 export default function ApplicationSettings({ onBack }: { onBack: () => void }) {
   const app = useStore(), host = useHost(), [error, setError] = useState("");
   const [picker, setPicker] = useState(false);
@@ -77,6 +77,7 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
       </Section>
       <Section title="HGhub 程式更新"><Setting icon={<IInfo size={16}/>} title={`HGhub ${APP_VERSION}`} description="由用戶自行導入內容源與解析器的插件影片播放器"/><AppUpdateSetting/></Section>
       <Section title="插件更新">
+        <ManualPluginCheck/>
         <Setting icon={<IRefresh size={16}/>} title="啓動時自動檢查插件更新" description="同一地址的自動檢查至少間隔 24 小時"><Toggle label="啓動時自動檢查插件更新" on={host.updates.policy.checkOnStartup} disabled={clearing} onChange={checkOnStartup=>void updatePolicy({checkOnStartup})}/></Setting>
         <Setting icon={<IGrid size={16}/>} title="自動安裝插件更新" description="在當前播放結束後安裝更高版本"><Toggle label="自動安裝插件更新" on={host.updates.policy.autoInstall} disabled={clearing} onChange={autoInstall=>void updatePolicy({autoInstall})}/></Setting>
       </Section>
@@ -84,6 +85,34 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
     {picker&&<SourcePicker plugins={available} close={()=>setPicker(false)} manage={()=>app.push({kind:"plugins"})}/>}
   </div>;
 }
+
+function ManualPluginCheck() {
+  const host = useHost(), app = useStore(), request = usePluginRequests();
+  const [busy, setBusy] = useState(false), [message, setMessage] = useState("");
+  const [available, setAvailable] = useState(false);
+  async function check() {
+    setBusy(true); setAvailable(false); setMessage("正在檢查已安裝嘅插件…");
+    try {
+      const {preview, statuses} = await request<{preview:{token:string}; statuses:UpdateState["checks"]}>(
+        "updates.check", {ids:host.plugins.map(p => p.meta.id)});
+      await request("distribution.discard", {token:preview.token});
+      await host.refreshUpdates();
+      const groups = [["available","有更新"],["current","已是最新"],["noSource","沒有更新地址"],["failed","檢查失敗"]] as const;
+      setMessage(groups.map(([status,label]) => {
+        const count = statuses.filter(s => s.status === status).length;
+        return count ? label+" "+count+" 個" : "";
+      }).filter(Boolean).join(" · ") || "沒有已安裝的插件");
+      setAvailable(statuses.some(s => s.status === "available"));
+    } catch (e) { setMessage(pluginError(e)); } finally { setBusy(false); }
+  }
+  return <Setting icon={<IRefresh size={16}/>} title="手動檢查" description={<span role="status">{host.plugins.length ? message : "沒有已安裝的插件"}</span>}>
+    <div className="flex flex-wrap gap-2">
+      <button className="settings-select pressable" disabled={busy || !host.plugins.length} onClick={() => void check()}>{busy ? "檢查中…" : "立即檢查插件更新"}</button>
+      {available && <button className="settings-select pressable" onClick={() => app.push({kind:"plugins",initialTab:"import"})}>查看可用更新</button>}
+    </div>
+  </Setting>;
+}
+
 
 type UpdateProgress = { phase: "downloading" | "verifying" | "installing"; downloaded: number; total: number };
 const mb = (bytes: number) => (bytes / 1_000_000).toFixed(1);

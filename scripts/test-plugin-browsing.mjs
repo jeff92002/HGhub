@@ -16,8 +16,7 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   }
   await page.reload();
   await rail.getByRole("button", {name:"分類",exact:true}).click();
-  const sourceMenu = page.getByRole("button", {name:/^片源 · /});
-  assert.equal(await sourceMenu.getAttribute("aria-expanded"), "false");
+  assert.equal(await page.getByRole("button",{name:"全部片源",exact:true}).getAttribute("aria-pressed"), "true");
   const recommendations = page.getByRole("button", {name:"推薦分區 · 選擇片源",exact:true});
   await recommendations.click();
   await page.getByRole("button", {name:"推薦分區 · "+names[1],exact:true}).waitFor();
@@ -25,6 +24,14 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   await selectCategorySource(page,names[0]);
   const tabs = page.getByRole("navigation", {name:"分類片源"});
   for (const name of names) await tabs.getByRole("button", { name, exact: true }).waitFor();
+  const wrap = await tabs.locator(".hg-source-buttons").evaluate(row => {
+    row.style.maxWidth = "180px";
+    const multiLine = new Set([...row.children].map(button => button.offsetTop)).size > 1;
+    const fits = row.scrollWidth <= row.clientWidth + 1;
+    row.style.removeProperty("max-width");
+    return multiLine && fits;
+  });
+  assert(wrap, "Source buttons wrap within the available width");
   const beta = tabs.getByRole("button", { name:names[1], exact:true });
   await page.getByRole("button", { name: /分頁影院乙 · 分類預設 · 0/ }).waitFor();
   await page.getByRole("button", { name: /分頁影院甲 · 分類預設 · 0/ }).waitFor();
@@ -47,7 +54,7 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   assert.equal(await secondRow.getAttribute("aria-pressed"), "true");
   assert.equal(await page.locator(".hg-film-detail").count(), 1);
   assert((await call(ids[1])).some(c => c.method === "catalog.list" && c.args.categoryId === "short-1"));
-  await beta.click();
+  await tabs.getByRole("button", {name:names[0],exact:true}).click();
   await page.getByRole("button", { name: /分頁影院乙 · 分類預設 · 0/ }).waitFor({state:"detached"});
   const scrollToBottom = async () => { await page.locator(".hg-film-row:visible, .hpp-media-card:visible, .legacy-search-poster:visible").first().waitFor(); await page.locator(".hpp-more:visible").last().scrollIntoViewIfNeeded(); };
   await scrollToBottom();
@@ -61,9 +68,8 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   const catalogCalls = (await call(ids[0])).filter(c => c.method === "catalog.list");
   assert.equal(catalogCalls.filter(c => c.args.cursor === "opaque:second").length, 2);
   assert.equal(catalogCalls.filter(c => c.args.cursor === "opaque:third").length, 1);
-  await page.locator(".hg-options summary").first().click();
-  await page.getByLabel("分類排序", { exact: true }).selectOption("slow");
-  await page.getByLabel("分類排序", { exact: true }).selectOption("fast");
+  await page.getByRole("button",{name:"慢速排序",exact:true}).click();
+  await page.getByRole("button",{name:"快速排序",exact:true}).click();
   await page.getByRole("button", { name: /分類fast · 0/ }).waitFor();
   assert.equal(await page.getByRole("button", { name: /分類slow/ }).count(), 0);
   await page.getByLabel("2026", { exact: true }).check();
@@ -108,7 +114,6 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
   await scrollToBottom(); await page.getByRole("alert").filter({ hasText: "重複分頁遊標" }).waitFor();
   assert.equal(await page.locator(".hpp-media-card:visible").count(), 23);
   await rail.getByRole("button", { name: "分類", exact: true }).click();
-  await page.getByRole("button",{name:/^片源 · /}).click();
   assert.equal(await beta.getAttribute("aria-pressed"),"false");
   await page.getByRole("button", { name: /分頁影院甲 · 分類預設 · 0/ }).waitFor();
   assert.equal((await call(ids[0])).filter(c => c.method === "catalog.getCategories").length, metadataCalls, "Fulfilled category metadata is cached for the plugin revision");
