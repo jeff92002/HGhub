@@ -49,3 +49,6 @@ docs/API.md
 /docs/todo.md
 /docs/plugin-protocol/HANDOFF.md
 /rules/
+
+# Verified module staged from an official Guo release for local packaging.
+/src-tauri/crates/hpp/bundled/hongguo.zip

@@ -201,6 +201,18 @@ struct Document {
     text: String,
     final_location: String,
 }
+const HONGGUO_LOCATION: &str = "builtin:hongguo";
+#[cfg(bundled_hongguo)]
+const HONGGUO: &[u8] = include_bytes!("../bundled/hongguo.zip");
+#[cfg(not(bundled_hongguo))]
+const HONGGUO: &[u8] = &[];
+
+pub(crate) fn bundled_sources() -> Value {
+    if HONGGUO.is_empty() { json!([]) } else {
+        json!([{"id": "guo.hongguo", "name": "紅果", "location": HONGGUO_LOCATION}])
+    }
+}
+
 fn remote(location: &str) -> bool {
     location.split_once(':').is_some_and(|(scheme, _)| {
         scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")
@@ -220,7 +232,7 @@ fn validate_update_location(location: &str, remote_source: bool) -> Result<()> {
     if remote(location) {
         return validate_distribution_location(location);
     }
-    if !remote_source && location.starts_with("content://") {
+    if !remote_source && (location.starts_with("content://") || location == HONGGUO_LOCATION) {
         return Ok(());
     }
     let path = Path::new(location);
@@ -384,6 +396,12 @@ impl PluginManager {
     ) -> Result<(Vec<u8>, String)> {
         if cancel.is_cancelled() {
             return Err(PluginError::cancelled());
+        }
+        if location == HONGGUO_LOCATION && manifest.is_none() {
+            if HONGGUO.is_empty() {
+                return Err(PluginError::new("UNSUPPORTED", "此安裝檔未附帶紅果模組"));
+            }
+            return Ok((HONGGUO.to_vec(), location.to_owned()));
         }
         if remote(location) {
             validate_distribution_location(location)?;
@@ -636,7 +654,7 @@ impl PluginManager {
                     error: None,
                 },
                 origin: PluginOrigin {
-                    kind: if remote(location) { "url" } else { "file" }.into(),
+                    kind: if location == HONGGUO_LOCATION { "builtin" } else if remote(location) { "url" } else { "file" }.into(),
                     location: location.into(),
                     manifest: None,
                     manifest_name: None,
@@ -863,7 +881,7 @@ impl PluginManager {
             entry
                 .origin
                 .clone()
-                .filter(|o| remote(o.manifest.as_ref().unwrap_or(&o.location)))
+                .filter(|o| (o.kind == "builtin" && o.location == HONGGUO_LOCATION) || remote(o.manifest.as_ref().unwrap_or(&o.location)))
                 .or_else(|| {
                     entry
                         .source

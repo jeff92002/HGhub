@@ -10,6 +10,7 @@ import { isMobile } from "../environment";
 import { registerBackHandler } from "../back";
 import { movedBefore } from "../plugins/HomeArrangement";
 const statuses: Record<InstalledPlugin["status"], string> = { ready: "已就緒", unloaded: "待載入", failed: "運行失敗", incompatible: "不兼容", disabled: "已停用" };
+interface BundledSource { id: string; name: string; location: string }
 function ErrorMessage({ error }: { error: string }) { return error ? <div className="hpp-error" role="alert">{error}</div> : null; }
 export default function Plugins({onBack,focusId}: {onBack:()=>void;focusId?:string}) {
   const host=useHost();
@@ -26,6 +27,33 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
   const [tab, setTab] = useState<"installed" | "import">("installed");
   useEffect(() => { if (focusId) { setOptions(focusId); setTab("installed"); } }, [focusId]);
   const perform = async (action: string, params: Record<string, unknown>) => { setBusy(true); setError(""); try { await request(action, params); await reload(); } catch (e) { setError(pluginError(e)); } finally { setBusy(false); } };
+  const [bundled, setBundled] = useState<BundledSource[]>([]);
+  useEffect(() => {
+    let active = true;
+    void request<BundledSource[]>("distribution.builtins").then(items => {
+      if (active) setBundled(items);
+    }).catch(e => { if (active) setError(pluginError(e)); });
+    return () => { active = false; };
+  }, [request]);
+  const available = bundled.filter(source => !installedPlugins.some(p => p.meta.id === source.id));
+  const enableBundled = async (source: BundledSource) => {
+    setBusy(true); setError("");
+    try {
+      const preview = await request<{token: string; items: {id: string; key: string}[]}>("distribution.preview", {locations: [source.location]});
+      const item = preview.items.find(entry => entry.id === source.id);
+      if (!item) {
+        await request("distribution.discard", {token: preview.token});
+        throw new Error("內置片源資料不符，請重新安裝 HGhub");
+      }
+      const result = await request<{items: {error?: unknown; plugin?: InstalledPlugin}[]}>("distribution.apply", {
+        token: preview.token, selected: [item.key], installOnly: false,
+      });
+      await reload();
+      const failure = result.items[0]?.error || result.items[0]?.plugin?.error;
+      if (failure) setError(pluginError(failure));
+    } catch (e) { setError(pluginError(e)); }
+    finally { setBusy(false); }
+  };
   const selectedPlugin=plugins.find(p=>p.meta.id===options);
   useEffect(() => {
     if (isMobile && selectedPlugin && tab === "installed") return registerBackHandler(() => { setOptions(null); return true; }, 20);
@@ -104,14 +132,17 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
     <nav className="plugin-kind-tabs" aria-label="插件類型">{[["all","全部"],["source","內容源"],["resolver","解析器"]].map(([id,label])=><button key={id} aria-pressed={kindFilter===id} onClick={()=>setKindFilter(id)}>{label} <small>{plugins.filter(p=>id==="all"||(p.meta.kind==="resolver"?"resolver":"source")===id).length}</small></button>)}</nav>
     <ErrorMessage error={error} />
 
-    {!plugins.length && <div className="hpp-empty"><ICpu size={40}/><h2>還沒有安裝插件</h2><p>導入資料源開始觀看，或添加解析器拓展播放能力。</p><button className="primary" onClick={() => setTab("import")}>導入插件</button></div>}
+    {kindFilter !== "resolver" && available.filter(source => source.name.includes(filter)).map(source =>
+      <div className="hpp-subscription" key={source.id}><div><strong>{source.name}</strong><small>內置片源 · 已關閉</small></div>
+        <button role="switch" aria-checked={false} aria-label={`開啟內置${source.name}`} disabled={busy} onClick={() => void enableBundled(source)}>開啟{source.name}</button></div>)}
+    {!plugins.length && !available.length && <div className="hpp-empty"><ICpu size={40}/><h2>還沒有安裝插件</h2><p>導入資料源開始觀看，或添加解析器拓展播放能力。</p><button className="primary" onClick={() => setTab("import")}>導入插件</button></div>}
     {(["source","resolver"] as const).map(kind => <section className="hpp-plugin-group" key={kind}>{plugins.some(p => (p.meta.kind === "resolver") === (kind === "resolver") && (kindFilter==="all"||kindFilter===kind)) && <h2>{kind === "source" ? "資料源" : "解析器"}<small>{plugins.filter(p => (p.meta.kind === "resolver") === (kind === "resolver")).length}</small></h2>}<div className="hpp-installed">{orderedPlugins.filter(p => (p.meta.kind === "resolver") === (kind === "resolver") && (kindFilter==="all"||kindFilter===kind) && (!filter || p.meta.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()))).map(p => <article data-plugin-id={p.meta.id} data-plugin-kind={kind} className={`hpp-plugin ${options===p.meta.id?"is-selected":""} ${dragging?.id===p.meta.id?"is-dragging":""} ${dropTarget?.id===p.meta.id?`is-drop-${dropTarget.edge}`:""}`} style={dragging?.id===p.meta.id?({"--plugin-drag-y":`${dragging.offsetY}px`} as CSSProperties):undefined} key={p.meta.id}>
       <button className="hpp-plugin-heading plugin-select" aria-label={"查看 "+p.meta.name+" 的設定與紀錄"} aria-pressed={options===p.meta.id} onClick={()=>setOptions(p.meta.id)}><span className="hpp-plugin-icon refined-glyph">{p.meta.name.slice(0,1)}</span><div><h3>{p.meta.name}</h3><p>v{p.meta.version} · {p.meta.kind==="resolver"?"解析器":"內容源"}</p></div><span className={`hpp-status ${p.status}`}>{statuses[p.status]}</span></button>
       <button className="plugin-enable-switch" role="switch" aria-checked={p.enabled} aria-label={"啓用 "+p.meta.name} disabled={busy} onClick={()=>void perform("enable",{id:p.meta.id,enabled:!p.enabled})}><span/></button>
       <button className="plugin-reorder-handle" aria-label={`長按拖動 ${p.meta.name} 排序`} title="長按拖動排序；鍵盤可用上下方向鍵" onPointerDown={e=>beginDrag(e,p.meta.id,kind)} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={clearDrag} onLostPointerCapture={clearDrag} onKeyDown={e=>{if(e.key==="ArrowUp"||e.key==="ArrowDown"){e.preventDefault();keyMove(p.meta.id,kind,e.key==="ArrowUp"?-1:1);}}}>⠿</button>
 
     </article>)}</div></section>)}
-    </div><aside className="refined-plugin-detail">{selectedPlugin?<><div className="plugin-overview"><span className="refined-glyph">{selectedPlugin.meta.name.slice(0,1)}</span><div><h2>{selectedPlugin.meta.name} <small>v{selectedPlugin.meta.version}</small></h2><p>{selectedPlugin.meta.id} · {statuses[selectedPlugin.status]}</p><p>{selectedPlugin.meta.description}</p><small>{selectedPlugin.origin?.manifestName||selectedPlugin.source||"粘貼代碼"}</small></div><button onClick={()=>setOptions(null)}>收起</button></div><ErrorMessage error={selectedPlugin.error?.message||""}/><PluginOptions key={selectedPlugin.meta.id+selectedPlugin.revision} plugin={selectedPlugin} reload={reload}><section className="plugin-maintenance"><h3>版本維護</h3>{selectedPlugin.enabled&&selectedPlugin.status!=="ready"&&<button disabled={busy} onClick={()=>void perform("retry",{id:selectedPlugin.meta.id})}>重試初始化</button>}{selectedPlugin.canRestore&&<button disabled={busy} onClick={()=>void perform("restore",{id:selectedPlugin.meta.id})}>恢復上一可用版本</button>}<button onClick={()=>setTab("import")}>插件更新與訂閲</button><button className="danger" disabled={busy} onClick={()=>{if(window.confirm("移除「"+selectedPlugin.meta.name+"」及其本地存儲與 Cookie？"))void perform("remove",{id:selectedPlugin.meta.id});}}>移除插件</button></section></PluginOptions></>:<div className="hpp-empty"><ICpu size={32}/><h2>插件詳情</h2><p>從左側選擇插件，查看帳戶、線路、設定與紀錄。</p></div>}</aside></div>
+    </div><aside className="refined-plugin-detail">{selectedPlugin?<><div className="plugin-overview"><span className="refined-glyph">{selectedPlugin.meta.name.slice(0,1)}</span><div><h2>{selectedPlugin.meta.name} <small>v{selectedPlugin.meta.version}</small></h2><p>{selectedPlugin.meta.id} · {statuses[selectedPlugin.status]}</p><p>{selectedPlugin.meta.description}</p><small>{selectedPlugin.origin?.kind === "builtin" ? "HGhub 內置片源" : selectedPlugin.origin?.manifestName||selectedPlugin.source||"粘貼代碼"}</small></div><button onClick={()=>setOptions(null)}>收起</button></div><ErrorMessage error={selectedPlugin.error?.message||""}/><PluginOptions key={selectedPlugin.meta.id+selectedPlugin.revision} plugin={selectedPlugin} reload={reload}><section className="plugin-maintenance"><h3>版本維護</h3>{selectedPlugin.enabled&&selectedPlugin.status!=="ready"&&<button disabled={busy} onClick={()=>void perform("retry",{id:selectedPlugin.meta.id})}>重試初始化</button>}{selectedPlugin.canRestore&&<button disabled={busy} onClick={()=>void perform("restore",{id:selectedPlugin.meta.id})}>恢復上一可用版本</button>}<button onClick={()=>setTab("import")}>插件更新與訂閲</button><button className="danger" disabled={busy} onClick={()=>{if(window.confirm("移除「"+selectedPlugin.meta.name+"」及其本地存儲與 Cookie？"))void perform("remove",{id:selectedPlugin.meta.id});}}>移除插件</button></section></PluginOptions></>:<div className="hpp-empty"><ICpu size={32}/><h2>插件詳情</h2><p>從左側選擇插件，查看帳戶、線路、設定與紀錄。</p></div>}</aside></div>
     </div>
   </div></div></>;
 }

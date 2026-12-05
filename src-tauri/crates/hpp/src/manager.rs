@@ -22,6 +22,7 @@ mod distribution;
 mod endpoints;
 #[path = "updater.rs"]
 mod updater;
+pub(crate) use distribution::bundled_sources;
 pub use distribution::{DocumentReader, ImportPreview, ImportReport, PluginOrigin, UpdateCheck};
 pub use updater::{Subscription, UpdatePolicy, UpdateState};
 
@@ -556,7 +557,7 @@ impl PluginManager {
         source: Option<String>,
         origin: Option<PluginOrigin>,
         allow_downgrade: bool,
-        enabled: Option<bool>,
+        enabled_on_first_install: Option<bool>,
         expected_revision: Option<&str>,
         restoring: bool,
         cancel: Option<&tokio_util::sync::CancellationToken>,
@@ -577,7 +578,7 @@ impl PluginManager {
         let existing = self.plugins.read().await.get(&meta.id).cloned();
         let mut settings = BTreeMap::new();
         let mut endpoint = Value::Null;
-        let mut was_enabled = true;
+        let mut enabled = enabled_on_first_install.unwrap_or(true);
         let mut previous = None;
         // User-supplied code starts a new baseline even when its import checks a revision.
         let replaces_generation = expected_revision.is_none() || expected_identity.is_none() || restoring;
@@ -597,7 +598,7 @@ impl PluginManager {
             }
             settings = p.entry.settings.clone();
             endpoint = p.entry.endpoint.clone();
-            was_enabled = p.entry.enabled;
+            enabled = p.entry.enabled;
             if !replaces_generation {
                 generation = p.entry.generation.clone();
             }
@@ -650,7 +651,7 @@ impl PluginManager {
         let old_code = std::fs::read(&file).ok();
         let entry = IndexEntry {
             meta: meta.clone(),
-            enabled: enabled.unwrap_or(was_enabled),
+            enabled,
             source,
             origin,
             usable: false,

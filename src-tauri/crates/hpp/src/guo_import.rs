@@ -131,6 +131,9 @@ pub(super) fn source(manifest: Value, code: &[u8], js_limit: usize) -> Result<St
     let mut meta = json!({"id":plugin_id(&manifest["id"])?,"name":manifest["name"],
         "version":manifest["version"],"protocol":1,"description":manifest["description"].as_str().unwrap_or(""),
         "guoHosts":manifest["hosts"],"mature":manifest["adult"]});
+    if manifest["id"] == "hongguo" && manifest["name"] == "红果" {
+        meta["name"] = json!("紅果");
+    }
     if manifest["capabilities"]
         .as_array()
         .is_some_and(|caps| caps.iter().any(|cap| cap == "mediaAuth"))

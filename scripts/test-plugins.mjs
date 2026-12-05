@@ -152,6 +152,7 @@ try {
   await importTab(page);
   await page.locator("summary").filter({ hasText: "粘貼代碼導入" }).click();
   const code = (await readFile(join(root, "tests/fixtures/plugin-local.js"), "utf8")).replaceAll("__FIXTURE_BASE__", base);
+  await page.getByRole("checkbox", { name: "僅安裝，暫不啓用" }).uncheck();
   await page.getByRole("textbox", { name: "插件代碼" }).fill(code); await page.getByRole("button", { name: "導入代碼", exact: true }).click();
   await installedTab(page);
   await page.getByText("已就緒", { exact: true }).waitFor({ state: "attached" }); report.passed.push("Import evaluates the module, discovers capabilities, initializes endpoint and persists installation");
@@ -321,6 +322,7 @@ try {
   const formCode = (await readFile(join(root, "src-tauri/crates/hpp/tests/fixtures/forms.js"), "utf8")).replaceAll("__FIXTURE_BASE__", base);
   await importTab(page);
   await page.locator("summary").filter({ hasText: "粘貼代碼導入" }).click();
+  await page.getByRole("checkbox", { name: "僅安裝，暫不啓用" }).uncheck();
   await page.getByRole("textbox", { name: "插件代碼" }).fill(formCode);
   await page.getByRole("button", { name: "導入代碼", exact: true }).click();
   await installedTab(page);
@@ -405,6 +407,7 @@ try {
   await page.getByRole("button", { name: "插件中心", exact: true }).click();
   await importTab(page);
   await page.locator("summary").filter({ hasText: "粘貼代碼導入" }).click();
+  await page.getByRole("checkbox", { name: "僅安裝，暫不啓用" }).uncheck();
   await page.getByRole("textbox", { name: "插件代碼" }).fill(resolverCode);
   await page.getByRole("button", { name: "導入代碼", exact: true }).click();
   await installedTab(page);
@@ -528,6 +531,8 @@ try {
   await page.getByRole("button", { name: "導入所選插件（2）", exact: true }).click();
   await page.getByLabel("插件導入結果").getByText(/fixture\.wrong · 檔案的 id 或 version 與確認的插件不一致/).waitFor();
   await installedTab(page);
+  await distributed.getByText("已停用", { exact: true }).waitFor({ state: "attached" });
+  await distributed.getByRole("switch").click();
   await distributed.getByText("已就緒", { exact: true }).waitFor({ state: "attached" });
   assert.equal(distributionRequests.some(r => r.path.endsWith("/missing")), false);
   distributionFiles.set("/distribution/set/list", remoteList("1.1.0")); distributionFiles.set("/distribution/set/source", distributionCode("1.1.0", true));

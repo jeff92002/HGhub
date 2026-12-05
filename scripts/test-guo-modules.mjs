@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import AdmZip from "adm-zip";
-import { chooseEpisode, importTab, leavePlayer, selectCategorySource } from "./frontend-navigation.mjs";
+import { chooseEpisode, importTab, installedTab, leavePlayer, selectCategorySource } from "./frontend-navigation.mjs";
 
 export async function testGuoModules({page, dispatch, root, data, base, distributionBase, distributionFiles: files, distributionRequests: requests, clip, initialization, fragment, report}) {
   const rail = page.getByRole("navigation", {name: "主導航"});
@@ -55,11 +55,32 @@ export async function testGuoModules({page, dispatch, root, data, base, distribu
   files.set("/guo/hls/video.m4s", fragment);
 
   await rail.getByRole("button", {name: "插件中心", exact: true}).click();
+  const builtins = await invoke("distribution.builtins", {});
+  const hongguo = builtins.find(source => source.id === "guo.hongguo");
+  if (process.env.HGHUB_EXPECT_HONGGUO === "1") assert.ok(hongguo, "Expected the bundled Hongguo module");
+  if (hongguo) {
+    const firstUse = page.getByRole("switch", {name: "開啟內置紅果"});
+    assert.equal(await firstUse.getAttribute("aria-checked"), "false");
+    await firstUse.click();
+    const red = page.getByRole("switch", {name: "啓用 紅果", exact: true});
+    await red.waitFor();
+    assert.equal(await red.getAttribute("aria-checked"), "true");
+    await red.click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="啓用 紅果"]')?.getAttribute("aria-checked") === "false");
+    assert.equal((await invoke("list", {})).find(p => p.meta.id === "guo.hongguo").enabled, false);
+    const preview = await invoke("distribution.preview", {locations: [hongguo.location], requestId: crypto.randomUUID()});
+    const reimport = await invoke("distribution.apply", {token: preview.token, selected: [preview.items[0].key],
+      installOnly: false, requestId: crypto.randomUUID()});
+    assert.equal(reimport.items[0].plugin.enabled, false);
+    report.passed.push("Bundled Hongguo is off until selected and can be disabled independently.");
+  }
   await importTab(page);
   await page.getByRole("textbox", {name: "插件或列表地址", exact: true}).fill(distributionBase + "/guo/module.zip");
   await page.getByRole("button", {name: "讀取列表或插件", exact: true}).click();
   await page.getByRole("button", {name: "導入所選插件（1）", exact: true}).click();
-  await page.getByText(/小果測試片源 · 已安裝並啓用/).waitFor();
+  await page.getByText(/小果測試片源 · 已安裝，未啓用/).waitFor();
+  await installedTab(page);
+  await page.getByRole("switch", {name: "啓用 小果測試片源"}).click();
 
   await selectCategorySource(page, "小果測試片源");
   await page.getByRole("button", {name: "測試影片", exact: true}).click();

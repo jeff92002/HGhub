@@ -31,7 +31,7 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
   const [websiteStatus, setWebsiteStatus] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null), [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const [downgrade, setDowngrade] = useState(false), [installOnly, setInstallOnly] = useState(false);
+  const [downgrade, setDowngrade] = useState(false), [installOnly, setInstallOnly] = useState(true);
   const [report, setReport] = useState<Outcome[]>([]), [updates, setUpdates] = useState<UpdateStatus[]>([]);
   const [directoryFiles, setDirectoryFiles] = useState<{ name: string; location: string }[]>([]);
   const token = useRef<string | null>(null);
@@ -58,7 +58,7 @@ export default function PluginDistribution({ plugins, reload }: { plugins: Insta
       if (upgrade && generated.id !== upgrade.meta.id) throw new Error("網址已變更，請重新選擇要更新的片源。");
       const plugin = upgrade
         ? await request<InstalledPlugin>("import.revise", {code: generated.code, revision: upgrade.revision})
-        : existing || await request<InstalledPlugin>("import", {code: generated.code});
+        : existing || await request<InstalledPlugin>("import", {code: generated.code, installOnly});
       if (!existing || upgrade) await reload();
       else if (newer(websiteSourceVersion, existing.meta.version) && existing.meta.homepage === new URL(website).origin && !existing.source && !existing.origin) setWebsiteUpgrade(existing);
       if (plugin.error) throw plugin.error;

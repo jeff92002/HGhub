@@ -106,6 +106,7 @@ pub async fn dispatch(
             manager.resolver_preferences.clear()?;
             Value::Null
         }
+        "distribution.builtins" => crate::manager::bundled_sources(),
         "distribution.preview" => json!(
             manager
                 .preview_import(

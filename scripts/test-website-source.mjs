@@ -14,6 +14,7 @@ export async function testWebsiteSource({ page, distributionFiles: files, distri
   const submit = async (url, name = "") => {
     await page.getByLabel("網站或影片網址").fill(url);
     await page.getByLabel("片源名稱（選填）").fill(name);
+    await page.getByRole("checkbox", {name:"僅安裝，暫不啓用"}).uncheck();
     await page.getByRole("button", {name:"建立網站片源"}).click();
   };
   const modal = page.getByRole("dialog", {name:"網站片源出錯"});
