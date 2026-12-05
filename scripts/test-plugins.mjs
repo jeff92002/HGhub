@@ -278,9 +278,11 @@ try {
   await page.getByRole("button", { name: "繼續觀看", exact: true }).click();
   await chooseEpisode(page, '普通影片');
   await page.waitForFunction(() => document.querySelector("video")?.currentTime >= 2);
-  const libraryData = JSON.parse(await readFile(join(data, "library.json"), "utf8"));
-  assert(Object.values(libraryData.progress).some(p => p.pluginId === "fixture.local" && p.playlistId === "main" && p.episodeId === "progressive" && p.positionSec >= 2));
-  assert(Object.values(libraryData.entries).some(e => e.favorite && e.tracking));
+  const libraryMedia = {pluginId:"fixture.local",mediaId:"one"};
+  const resumeRecord = await dispatch({action:"library.progress.get", params:{...libraryMedia,playlistId:"main",episodeId:"progressive"}});
+  assert(resumeRecord.ok && resumeRecord.value.positionSec >= 2);
+  const libraryEntry = await dispatch({action:"library.get",params:libraryMedia});
+  assert(libraryEntry.ok && libraryEntry.value.favorite && libraryEntry.value.tracking);
   await leavePlayer(page);
   await rail.getByRole("button", { name: "分類", exact: true }).click();
   await page.getByRole("button", { name: /分類中的虛構短劇/ }).waitFor();

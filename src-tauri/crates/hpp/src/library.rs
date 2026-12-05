@@ -108,10 +108,10 @@ impl Library {
         // A process can exit between replacing a snapshot and removing its previous
         // checkpoints. Finish that cleanup on the next successful open.
         if data.generation > 0 {
-            if let Some(parent) = path.parent() {
-                for file in std::fs::read_dir(parent)?.flatten() {
-                    let obsolete = file.file_name().to_str()
-                        .and_then(|name| name.strip_prefix(".library-progress-")?.parse::<u64>().ok())
+            let root = path.with_file_name(".library-progress");
+            if root.try_exists()? {
+                for file in std::fs::read_dir(root)?.flatten() {
+                    let obsolete = file.file_name().to_str().and_then(|name| name.parse::<u64>().ok())
                         .is_some_and(|generation| generation < data.generation);
                     if obsolete { let _ = std::fs::remove_dir_all(file.path()); }
                 }
@@ -123,7 +123,7 @@ impl Library {
         })
     }
     fn checkpoint_dir(path: &std::path::Path, generation: u64) -> PathBuf {
-        path.with_file_name(format!(".library-progress-{generation}"))
+        path.with_file_name(".library-progress").join(generation.to_string())
     }
 
     fn save_progress(&self, data: &mut Data, p: &Value) -> Result<Value> {

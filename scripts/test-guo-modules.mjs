@@ -35,8 +35,9 @@ export async function testGuoModules({page, dispatch, root, data, base, distribu
   await page.evaluate(() => { const v = document.querySelector("video"); v.pause(); v.currentTime = 2; });
   await page.waitForFunction(() => { const v = document.querySelector("video"); return v.paused && !v.seeking && v.currentTime >= 2; });
   await leavePlayer(page);
-  const library = () => readFile(join(data, "library.json"), "utf8").then(JSON.parse);
-  assert.ok(Object.values((await library()).progress).some(p => p.pluginId === "fixture.local" && p.episodeId === "progressive" && p.positionSec >= 2));
+  const saved = await invoke("library.progress.get",{pluginId:"fixture.local",mediaId:"one",playlistId:"main",episodeId:"progressive"});
+  assert(saved && saved.positionSec >= 2, "Original HPP episode retains its saved position");
+
 
   const zip = new AdmZip();
   zip.addFile("manifest.json", Buffer.from(JSON.stringify({

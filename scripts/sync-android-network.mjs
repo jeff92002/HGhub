@@ -11,7 +11,7 @@ function syncBackupRules() {
   // Tauri uses Android's application data directory (the backup "root" domain).
   // Include individual host-owned files so new plugin and login profiles stay private.
   const settings = ["security.json", "hpp/.domain-rules.json", "hpp/resolver-preferences.json"];
-  const personal = ["hpp/library.json", "app_webview/Default/Local Storage", "app_webview/Local Storage"];
+  const personal = ["hpp/library.json", "hpp/.library-progress", "app_webview/Default/Local Storage", "app_webview/Local Storage"];
   function includes(paths, indent, flags = "") {
     return paths.map(path => `${indent}<include domain="root" path="${path}"${flags}/>`).join("\n");
   }

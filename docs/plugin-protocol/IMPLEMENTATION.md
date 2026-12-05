@@ -15,7 +15,7 @@ Windows 可在搜索框粘贴 YouTube 影片链接，或确认插件返回的 Yo
 
 2026-11-28 偏好与本地片库：新增启动页面、首页自动播放开关、可留空的首页来源及分类卡片列数。非首页启动和未手动开始的禁用自动播放首页不发起首页内容与播放请求。桌面窗口保存普通逻辑尺寸与最大化状态，全屏/最小化不覆盖普通尺寸；Windows 原生测试窗口已验证普通尺寸、最大化恢复及全屏不覆盖尺寸。Chromium 67 实测确认搜索封面比例、倍速按钮居中及点击修复。
 
-播放器保存本地续播位置时，内部 IPC `library.progress.set` 可同时提交同一作品的 `item`，以一次原子写入更新作品和观看进度。首次观看可建立条目，已有收藏和追更保留；不带 `item` 的旧调用仍需已有条目。
+播放器保存本地续播位置时，内部 IPC `library.progress.set` 可通过 `returnEntry: true` 直接取回更新后的片库条目，默认仍返回分集进度。命令可同时提交同一作品的 `item`，以一次原子写入更新作品和观看进度。首次观看可建立条目，已有收藏和追更保留；不带 `item` 的旧调用仍需已有条目。
 
 内部 IPC `hpp_manage("library.history.remove", { items: [{ pluginId, mediaId }] })` 接受 1–500 个作品键；整批校验后原子删除这些作品全部分集的本地进度与 `lastProgress`，保留收藏、追更和关联来源。空批次、非法 ID 或超过上限返回 `INVALID_ARGUMENT`，不部分删除。此命令不属于插件 API，无需更改插件类型。验证入口：`content_library` Rust 测试与 `node scripts/test-plugins.mjs --preferences`；浏览器集成不替代 macOS/Linux/Android/iOS 设备验收。
 

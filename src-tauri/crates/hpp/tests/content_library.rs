@@ -362,7 +362,7 @@ fn checkpoints_keep_old_libraries_small_and_cannot_restore_deleted_history() {
         library.operation("progress.set",&args).unwrap();
     }
     assert_eq!(std::fs::read(&path).unwrap(), legacy);
-    let directory = dir.path().join(".library-progress-0");
+    let directory = dir.path().join(".library-progress").join("0");
     let records: Vec<_> = std::fs::read_dir(&directory).unwrap().map(|r| {
         let file = r.unwrap().path();
         (file.file_name().unwrap().to_owned(), std::fs::read(file).unwrap())

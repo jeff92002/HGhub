@@ -103,8 +103,9 @@ jobs:
             $result = Start-Process -FilePath $file -ArgumentList "/S /D=$folder" -Wait -PassThru
             $timer.Stop()
             if ($result.ExitCode -ne 0) { throw "NSIS install failed: $($result.ExitCode)" }
-            $exe = (Get-ChildItem $folder -Filter "huangguo-client.exe" -Recurse | Select-Object -First 1).FullName
-            if ((Get-FileHash $exe).Hash -ne $binaryHash) { throw "Installed application differs from the build" }
+            $installed = @(Get-ChildItem $folder -Filter "*.exe" -Recurse | Where-Object { (Get-FileHash $_.FullName).Hash -eq $binaryHash })
+            if ($installed.Count -ne 1) { throw "Expected exactly one installed copy of the built executable in $folder" }
+            $exe = $installed[0].FullName
             $record = "$variant bytes=$((Get-Item $file).Length) installMs=$($timer.ElapsedMilliseconds)"
             Write-Output $record
             $record >> $env:GITHUB_STEP_SUMMARY
