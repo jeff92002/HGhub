@@ -1,4 +1,4 @@
-import { openRecommendations, selectCategorySource, playerPanel, chooseEpisode, leavePlayer } from "./frontend-navigation.mjs";
+import { openRecommendations, openCategoryContent, selectCategorySource, playerPanel, chooseEpisode, leavePlayer } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 
@@ -67,7 +67,7 @@ export async function testResolverPreferences({ page, dispatch, base, output, re
   // ContentPlayer (live) shares exactly the same selection and remember flow.
   await leavePlayer(page);
   await selectCategorySource(page,"站點路由影院");
-  await page.getByRole("button", { name: "直播 · 站點路由影院", exact: true }).click();
+  await openCategoryContent(page, "直播", "站點路由影院");
   await page.getByRole("button", { name: /站點甲直播/ }).click(); await page.locator(".hpp-content-settings summary").click(); await selected(names[1]); await playing();
   await chooser.getByRole("checkbox", { name: "記住這個站點的選擇", exact: true }).check();
   await choose(names[0]).click(); await playing();

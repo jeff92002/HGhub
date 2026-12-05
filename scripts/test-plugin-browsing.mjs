@@ -15,6 +15,13 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
     assert(result.ok && result.value.status === "ready", JSON.stringify(result));
   }
   await page.reload();
+  await rail.getByRole("button", {name:"分類",exact:true}).click();
+  const sourceMenu = page.getByRole("button", {name:/^片源 · /});
+  assert.equal(await sourceMenu.getAttribute("aria-expanded"), "false");
+  const recommendations = page.getByRole("button", {name:"推薦分區 · 選擇片源",exact:true});
+  await recommendations.click();
+  await page.getByRole("button", {name:"推薦分區 · "+names[1],exact:true}).waitFor();
+  await recommendations.click();
   await selectCategorySource(page,names[0]);
   const tabs = page.getByRole("navigation", {name:"分類片源"});
   for (const name of names) await tabs.getByRole("button", { name, exact: true }).waitFor();
@@ -123,6 +130,7 @@ export async function testPluginBrowsing({ page, dispatch, root, output, report,
     await page.setViewportSize({width,height:820});
     const navRect = await directory.boundingBox(), gridRect = await page.locator(".hg-workbench").boundingBox();
     assert(navRect.y + navRect.height <= gridRect.y);
+    if (width === 1180 || width === 390) await page.screenshot({path:join(output, "category-layout-"+width+".png")});
     assert(await directory.evaluate(row => row.scrollWidth > row.clientWidth &&
       new Set([...row.children].map(button => button.offsetTop)).size === 1), "Overflow stays on one line");
   }

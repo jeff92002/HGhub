@@ -1,4 +1,4 @@
-import { openRecommendations, selectCategorySource } from "./frontend-navigation.mjs";
+import { openCategoryContent, openRecommendations, selectCategorySource } from "./frontend-navigation.mjs";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ export async function testPluginExtraContent({ page, dispatch, root, base, outpu
   };
   await page.reload();
   await selectCategorySource(page,"虛構直播圖文");
-  await page.getByRole("button", { name: "直播 · 虛構直播圖文", exact: true }).click();
+  await openCategoryContent(page, "直播", "虛構直播圖文");
   await page.getByRole("button", { name: "更多頻道", exact: true }).click();
   await page.getByRole("button", { name: /虛構頻道二/ }).waitFor();
   await page.getByRole("button", { name: "虛構分組", exact: true }).click();
@@ -43,7 +43,7 @@ export async function testPluginExtraContent({ page, dispatch, root, base, outpu
   await page.getByRole("button", { name: "返回", exact: true }).click();
   assert.equal(await page.locator("video").count(), 0);
   await selectCategorySource(page,"虛構直播圖文");
-  await page.getByRole("button", { name: "圖文 · 虛構直播圖文", exact: true }).click();
+  await openCategoryContent(page, "圖文", "虛構直播圖文");
   await page.getByRole("button", { name: "更多圖文", exact: true }).click();
   await page.getByRole("button", { name: /虛構純文本/ }).waitFor();
   await page.getByRole("button", { name: /虛構圖文正文/ }).click();

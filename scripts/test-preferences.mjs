@@ -73,6 +73,8 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   assert.equal(await episodes.count(), 0);
   await poster.dblclick();
   await episodes.getByRole('button',{name:'關閉詳情'}).click();
+  await page.locator('.hg-grid-play').first().click();
+  await page.getByRole('dialog',{name:'作品詳情'}).getByRole('button',{name:'關閉詳情'}).click();
   await page.screenshot({path:join(output,'preferences-grid.png')});
   await page.setViewportSize({width:3840,height:1400});
   assert((await page.locator('.hpp-cards .hpp-media-card').first().boundingBox()).width<=220.1);

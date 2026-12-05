@@ -1,4 +1,4 @@
-import {selectCategorySource} from './frontend-navigation.mjs';
+import {openCategoryContent, selectCategorySource} from './frontend-navigation.mjs';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -9,7 +9,7 @@ export async function testPluginFeed({page,dispatch,root,base,output,report,rail
  const inspect=async()=>{const r=await dispatch({action:'call',params:{id:'fixture.feed',method:'ui.submit',args:{actionId:'inspect',values:{}},requestId:crypto.randomUUID()}});assert(r.ok);return JSON.parse(r.value.message);};
  const progress=async(mediaId,episodeId,playlistId)=>{const r=await dispatch({action:'library.progress.get',params:{pluginId:'fixture.feed',mediaId,episodeId,...(playlistId?{playlistId}:{})}});assert(r.ok);return r.value;};
  await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('hpp.preferences')||'{}');localStorage.setItem('hpp.preferences',JSON.stringify({...p,autoNext:false,progressSourceIds:["fixture.feed"]}));});
- await page.reload();await selectCategorySource(page,'虛構資訊流');await page.getByRole('button',{name:'資訊流 · 虛構資訊流',exact:true}).click();
+ await page.reload();await selectCategorySource(page,'虛構資訊流');await openCategoryContent(page, "資訊流", "虛構資訊流");
  const playing=()=>page.waitForFunction(()=>document.querySelector('video')?.currentTime>0.5);
  const next=()=>page.getByRole('button',{name:'下一個',exact:true});
  const previous=()=>page.getByRole('button',{name:'上一個',exact:true});
@@ -35,7 +35,7 @@ export async function testPluginFeed({page,dispatch,root,base,output,report,rail
  await page.screenshot({path:join(output,'feed-player.png')});
  await rail.getByRole('button',{name:'分類',exact:true}).click();assert.equal(await page.locator('video').count(),0);
  await page.evaluate(()=>{const p=JSON.parse(localStorage.getItem('hpp.preferences'));localStorage.setItem('hpp.preferences',JSON.stringify({...p,autoNext:true}));});
- await page.reload();await selectCategorySource(page,'虛構資訊流');await page.getByRole('button',{name:'資訊流 · 虛構資訊流',exact:true}).click();await playing();
+ await page.reload();await selectCategorySource(page,'虛構資訊流');await openCategoryContent(page, "資訊流", "虛構資訊流");await playing();
  const advanced=page.waitForResponse(r=>r.url().endsWith('/__hpp_test_ipc')&&r.request().postDataJSON().action==='media.prepare'&&r.request().postDataJSON().params.args.episodeId==='episode:real');
  await page.evaluate(()=>document.querySelector('video').dispatchEvent(new Event('ended')));await advanced;await playing();
  await page.getByRole('button',{name:'作品詳情',exact:true}).click();

@@ -5,9 +5,15 @@ export async function selectCategorySource(page, name) {
   const source = page.getByRole("navigation", { name: "分類片源" }).getByRole("button", { name, exact: true });
   if (await source.getAttribute("aria-pressed") !== "true") await source.click();
 }
+export async function openCategoryContent(page, label, source) {
+  const navigation = page.getByRole("navigation", {name:"內容類型"});
+  const picker = navigation.getByRole("button", {name:label+" · 選擇片源", exact:true});
+  if (await picker.count() && await picker.getAttribute("aria-expanded") !== "true") await picker.click();
+  await navigation.getByRole("button", {name:label+" · "+source, exact:true}).click();
+}
 export async function openRecommendations(page, name) {
   await selectCategorySource(page, name);
-  await page.getByRole("button", { name: `推薦分區 · ${name}`, exact: true }).click();
+  await openCategoryContent(page, "推薦分區", name);
 }
 export const installedTab = page => page.getByRole("navigation", { name: "插件中心分欄" }).getByRole("button", { name: /^已安裝/ }).click();
 export const importTab = page => page.getByRole("navigation", { name: "插件中心分欄" }).getByRole("button", { name: /^導入與(列表)?訂閲$/ }).click();
