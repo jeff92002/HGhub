@@ -1,0 +1,82 @@
+name: Publish Windows v0.0.26
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [release/windows/v0.0.26]
+
+permissions:
+  contents: read
+
+concurrency: publish-windows-v0.0.26
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/release/windows/v0.0.26'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: v0.0.26
+      BUILD: '47541822800'
+      COMMIT: '5b5a11575a21065e6ea02e52479c31aa53dd72bb'
+      INSTALLER: HGhub_0.0.26_x64-setup.exe
+      ARTIFACT_ID: '15941977869'
+      ARCHIVE_SHA: '370625986e42246e6bdb3e6a1bf3a21b3a45c25440d9ccc11cc28f16267b3b0b'
+
+    steps:
+      - name: Verify the tagged build and installer
+        run: |
+          set -euo pipefail
+          build_info=$(gh api "repos/$GH_REPO/actions/runs/$BUILD")
+          jq -e --arg commit "$COMMIT" '.conclusion == "success" and .head_sha == $commit and .path == ".github/workflows/windows-installer.yml"' <<< "$build_info" >/dev/null
+          gh api "repos/$GH_REPO/actions/runs/$BUILD/artifacts" --jq '.artifacts[] | [.id, .name, .digest] | @tsv' > artifacts.tsv
+          expected=$(printf '%s\t%s\tsha256:%s' "$ARTIFACT_ID" HGhub-Windows-x64 "$ARCHIVE_SHA")
+          grep -Fx -- "$expected" artifacts.tsv
+          gh api "repos/$GH_REPO/actions/artifacts/$ARTIFACT_ID/zip" > installer.zip
+          printf '%s  installer.zip\n' "$ARCHIVE_SHA" | sha256sum --check
+          unzip -q installer.zip "$INSTALLER" SHA256SUMS.txt -d installer
+          cd installer
+          digest=$(sha256sum "$INSTALLER" | cut -d' ' -f1)
+          expected=$(printf '%s  %s' "$digest" "$INSTALLER")
+          test "$(tr -d '\r' < SHA256SUMS.txt)" = "$expected"
+          echo "DIGEST=$digest" >> "$GITHUB_ENV"
+      - name: Tag the verified application commit
+        run: |
+          set -euo pipefail
+          refs=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG")
+          if ! jq -e --arg ref "refs/tags/$TAG" 'any(.[]; .ref == $ref)' <<< "$refs" >/dev/null; then
+            gh api --method POST "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$COMMIT" >/dev/null
+          fi
+          test "$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq .object.sha)" = "$COMMIT"
+      - name: Publish the Windows installer
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --json assets,isDraft,isPrerelease >existing.json 2>/dev/null; then
+            jq -e --arg file "$INSTALLER" --arg hash "sha256:$DIGEST" '
+              (.isDraft == false) and (.isPrerelease == false) and
+              (.assets | length == 1 and any(.[]; .name == $file and .digest == $hash))
+            ' existing.json >/dev/null
+            exit 0
+          fi
+          cat >notes.md <<'NOTES'
+          **Windows x64 · 片庫同續播更新**
+
+          - 「我的片庫」會按片源分批載入海報。紅果封面支援 HEIC，碌返轉頭可重用已載入嘅圖片。
+          - 播放時只更新當集進度。側欄嘅「繼續觀看」可以直接播返上次嗰集，原有收藏同歷史會保留。
+          - 首頁可以直接啟用內置紅果，亦可以揀其他網址或檔案匯入。分類頁頂直接顯示片源提供嘅直播、圖文同推薦。
+          - 播放器嘅「選集」掣加咗文字。設定頁頂撳「更新」，就可以分開查看 HGhub 程式更新同插件更新。
+          - 設定、插件中心同 HLS 播放引擎會按需要載入。
+
+          首次安裝請下載下方嘅 Windows x64 安裝檔。使用舊版可到「設定 → 關於 → 檢查更新」。
+          NOTES
+          gh release create "$TAG" "installer/$INSTALLER" --verify-tag --latest --title "HGhub $TAG" --notes-file notes.md
+      - name: Verify the public installer
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --pattern "$INSTALLER" --dir public
+          printf '%s  %s\n' "$DIGEST" "public/$INSTALLER" | sha256sum --check
