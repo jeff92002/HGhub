@@ -120,6 +120,9 @@ try {
   if (process.argv.includes("--guo-key-auth")) {
     const { testGuoKeyAuth } = await import("./test-guo-key-auth.mjs");
     await testGuoKeyAuth({dispatch, distributionBase, distributionFiles, distributionRequests, report});
+  } else if (process.argv.includes("--cover-scroll")) {
+    const { testCategoryCoverScroll } = await import("./test-category-cover-scroll.mjs");
+    await testCategoryCoverScroll({page, dispatch, distributionBase, distributionFiles, distributionRequests, report});
   } else if (process.argv.includes("--guo-slider")) {
     const { testGuoSlider } = await import("./test-guo-slider.mjs");
     await testGuoSlider({page, dispatch, report});

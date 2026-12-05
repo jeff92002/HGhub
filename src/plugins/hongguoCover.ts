@@ -17,6 +17,8 @@ const MAX_PIXELS = 8 * 1024 * 1024;
 const MAX_CACHE = 16 * 1024 * 1024;
 type Cover = {blob: Blob; address?: string; users: number; cached: boolean};
 const completed = new Map<string, Cover>();
+// A mounted row already owns these blobs; keep them discoverable even if the LRU fills.
+const displayed = new Map<string, Cover>();
 const pending = new Map<string, Promise<Cover>>();
 let cacheBytes = 0;
 // Overlap network reads while keeping memory and concurrent conversions bounded.
@@ -98,6 +100,8 @@ async function decodedCover(url: string): Promise<Cover> {
     completed.delete(url); completed.set(url, cached);
     return cached;
   }
+  const visible = displayed.get(url);
+  if (visible) return visible;
   const existing = pending.get(url);
   if (existing) return existing;
   const lane = nextLane++ % lanes.length;
@@ -107,8 +111,9 @@ async function decodedCover(url: string): Promise<Cover> {
   });
   lanes[lane] = read.catch(() => {});
   const job: Promise<Cover> = read.then(blob => {
+    if (pending.get(url) !== job) throw Error('Cover session released');
     const cover: Cover = {blob, users: 0, cached: false};
-    if (pending.get(url) === job && blob.size <= MAX_CACHE) {
+    if (blob.size <= MAX_CACHE) {
       while (completed.size >= 128 || cacheBytes + blob.size > MAX_CACHE) {
         const oldest = completed.entries().next().value!;
         evict(oldest[0], oldest[1]);
@@ -142,7 +147,12 @@ export async function acquireCover(url: string) {
   const cover = await decodedCover(url);
   const address = cover.address ??= URL.createObjectURL(cover.blob);
   cover.users++;
-  return {address, release() { cover.users--; disposeIfUnused(cover); }};
+  if (cover.cached) displayed.set(url, cover);
+  return {address, release() {
+    cover.users--;
+    if (!cover.users && displayed.get(url) === cover) displayed.delete(url);
+    disposeIfUnused(cover);
+  }};
 }
 
 export function forgetCoverSession(sessionId: string) {
@@ -150,5 +160,6 @@ export function forgetCoverSession(sessionId: string) {
   for (const [key, value] of completed) if (key.includes(segment)) {
     evict(key, value);
   }
+  for (const key of displayed.keys()) if (key.includes(segment)) displayed.delete(key);
   for (const key of pending.keys()) if (key.includes(segment)) pending.delete(key);
 }

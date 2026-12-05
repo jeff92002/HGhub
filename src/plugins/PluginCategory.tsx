@@ -1,5 +1,5 @@
 import CoverImage from './CoverImage';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useStore } from "../store";
 import { ISearch, IPlayF, IChevR } from "../icons";
 import { isMobile } from "../environment";
@@ -18,7 +18,7 @@ const entries = [
 ] as const;
 type Kind = (typeof entries)[number][0];
 type Branch = { plugin: InstalledPlugin; category: Category; key: string };
-type Card = { item: MediaItem; cover?: string; plugin: InstalledPlugin };
+type Card = { item: MediaItem; cover?: string; posterKey?: string; plugin: InstalledPlugin };
 type Lane = { cards: Card[]; busy: boolean; hasMore: boolean; more: () => void };
 type Publish = (key: string, lane: Lane | null) => void;
 const pluginKey = (p: InstalledPlugin) => JSON.stringify([p.meta.id, p.revision, p.endpoint?.url]);
@@ -161,7 +161,12 @@ function CategoryQuery({ branch, node, preview, publish }: { branch: Branch; nod
   const more = useRef(list.more); more.current = list.more;
   useLayoutEffect(() => {
     let image = 0;
-    const cards = (items || []).map(item => ({item, plugin, cover:item.cover ? urls[image++] : undefined}));
+    const scope = pluginKey(plugin);
+    const cards = (items || []).map(item => {
+      const cover = item.cover ? urls[image++] : undefined;
+      const posterKey = cover && plugin.meta.id === "guo.hongguo" ? JSON.stringify([scope, item.cover]) : undefined;
+      return {item, plugin, cover, posterKey};
+    });
     publish(key, { cards, busy:list.busy || (!list.page && !list.error), hasMore:!!list.page?.next && !list.error, more:() => more.current() });
     return () => publish(key, null);
   }, [items, urls, list.page, list.busy, list.error, key, publish, plugin]);
@@ -179,14 +184,35 @@ function CategoryQuery({ branch, node, preview, publish }: { branch: Branch; nod
 
 const cardKey = ({plugin, item}: Card) => JSON.stringify([plugin.meta.id, item.id]);
 
-function interleave(active: (Lane | undefined)[], preview: boolean) {
+// Categories own separate broker sessions. Choose a URL from the currently mounted
+// owners and keep that choice as later sections publish the same protected image.
+function useCategoryPosters(lanes: Map<string, Lane>) {
+  const previous = useRef(new Map<string, string>());
+  const posters = useMemo(() => {
+    const live = new Map<string, string>();
+    for (const lane of lanes.values()) for (const card of lane.cards) {
+      const key = card.posterKey;
+      if (!key || !card.cover) continue;
+      if (!live.has(key) || previous.current.get(key) === card.cover) live.set(key, card.cover);
+    }
+    return live;
+  }, [lanes]);
+  useLayoutEffect(() => { previous.current = posters; }, [posters]);
+  return posters;
+}
+
+function interleave(active: (Lane | undefined)[], preview: boolean, posters: Map<string, string>) {
   const cards: Card[] = [], seen = new Set<string>();
   const max = Math.max(0,...active.map(l => l?.cards.length || 0));
   for (let index = 0; index < max && (!preview || cards.length < 8); index++) {
     for (const lane of active) {
       const card = lane?.cards[index]; if (!card) continue;
       const id = cardKey(card);
-      if (!seen.has(id)) { seen.add(id); cards.push(card); }
+      if (!seen.has(id)) {
+        seen.add(id);
+        const cover = card.posterKey && posters.get(card.posterKey);
+        cards.push(cover && cover !== card.cover ? {...card, cover} : card);
+      }
       if (preview && cards.length === 8) break;
     }
   }
@@ -295,8 +321,9 @@ export default function PluginCategory({open,manage,openContent}: {open:OpenMedi
   const grid = app.cardColumns > 0;
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [picked, setPicked] = useState<{group:string; id:string}>();
+  const posters = useCategoryPosters(lanes);
   const sections = [...groups].filter(([name]) => !selected || name === selected).map(([name, branches]) => ({
-    name, branches, cards: interleave(branches.map(b => lanes.get(b.key)), !selected),
+    name, branches, cards: interleave(branches.map(b => lanes.get(b.key)), !selected, posters),
   }));
   const pickedGroup = sections.find(group => group.name === picked?.group);
   const chosenCard = pickedGroup?.cards.find(card => cardKey(card) === picked?.id);
