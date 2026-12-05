@@ -26,7 +26,7 @@ export async function testResolverPreferences({ page, dispatch, base, output, re
   const playing = () => page.waitForFunction(() => document.querySelector("video")?.currentTime > 0.3);
   const openDetail = async () => {
     await openRecommendations(page,"站點路由影院");
-    await page.getByRole("button", { name: /站點路由作品/ }).click();
+    await page.getByLabel("站點路由影院的推薦", {exact:true}).getByRole("button", { name: /站點路由作品/ }).click();
     await playerPanel(page, '詳情');
     await page.getByRole("heading", { name: "站點路由作品", exact: true }).last().waitFor();
   };
