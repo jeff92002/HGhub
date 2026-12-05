@@ -100,7 +100,7 @@ export async function testGuoModules({page, dispatch, root, data, base, distribu
 
   // The original HPP title and its episode resume point survive installing and playing the other format.
   await page.reload();
-  await rail.locator(".win-account").click();
+  await rail.getByRole("button",{name:"我的片庫",exact:true}).click();
   await page.getByRole("navigation", {name: "片庫分欄"}).getByRole("button", {name: /^歷史/}).click();
   const old = page.locator("article").filter({hasText: "本地虛構影院"});
   // Observe the host setting the saved position; merely waiting until the clock

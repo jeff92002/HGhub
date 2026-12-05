@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useStore, type Tab } from "../store";
+import { useHost } from "../plugins/HostContext";
 import { APP_VERSION } from "../environment";
 import {
-  IPin, IClose, IGrid, IGridF, IHome, IHomeF, IMinus, IMoon, IRestore, ISearch, ISettings, ISidebar, ICpu,
+  IPlayF, IPin, IClose, IGrid, IGridF, IHome, IHomeF, IMinus, IMoon, IRestore, ISearch, ISettings, ISidebar, ICpu,
   ISquare, ISun, IUser, IUserF, Logo,
 } from "../icons";
 
@@ -75,6 +76,12 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
 
 export function DesktopRail({ collapsed }: { collapsed: boolean }) {
   const { tab, setTab, push, platform, stack } = useStore();
+  const {sources, library} = useHost();
+  const latest = library.reduce<typeof library[number] | undefined>((best, entry) => {
+    const progress = entry.lastProgress;
+    if (!progress?.playlistId || (best?.lastProgress?.at ?? -1) >= progress.at) return best;
+    return sources.some(p => p.meta.id === entry.pluginId && p.methods.includes("media.getDetail")) ? entry : best;
+  }, undefined);
   /* 从侧栏进入的栈页（排行榜 / 设置）接管高亮，否则「我的」会一直亮着，看起来不像独立页面 */
   const top = stack[stack.length - 1];
   const railPage = top?.kind === "settings" ? "settings" : top?.kind === "plugins" ? "plugins" : null;
@@ -82,6 +89,7 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
   const items: { key: Tab; label: string; Icon: typeof IHome; Filled: typeof IHomeF }[] = [
     { key: "home", label: "首頁", Icon: IHome, Filled: IHomeF },
     { key: "category", label: "分類", Icon: IGrid, Filled: IGridF },
+    { key: "profile", label: "我的片庫", Icon: IUser, Filled: IUserF },
   ];
   return (
     <nav className={`win-sidebar ${collapsed ? "is-compact" : ""}`} aria-label="主導航">
@@ -94,13 +102,19 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
         </button>
         <div className="win-nav-items">
           {items.map(({ key, label, Icon, Filled }) => (
-            <button key={key} aria-current={onTab(key) ? "page" : undefined}
+            <button key={key} aria-label={label} title={label} aria-current={onTab(key) ? "page" : undefined}
               className={`win-nav-item ${onTab(key) ? "is-selected" : ""}`}
               onClick={() => setTab(key)}>
               <span className="win-nav-symbol">{onTab(key) ? <Filled size={21} /> : <Icon size={21} strokeWidth={1.7} />}</span>
               <span className="win-nav-copy">{label}</span>
             </button>
           ))}
+          {latest?.lastProgress?.playlistId && <button className="win-nav-item" title={latest.item.title} aria-label={`繼續觀看 · ${latest.item.title}`}
+            onClick={() => { const p = latest.lastProgress!; push({kind:"media",pluginId:latest.pluginId,mediaId:latest.mediaId,
+              start:{playlistId:p.playlistId!,episodeId:p.episodeId,positionSec:p.positionSec}}); }}>
+            <span className="win-nav-symbol"><IPlayF size={19}/></span>
+            <span className="win-nav-copy"><strong>繼續觀看{latest.lastProgress.episodeLabel && " · "+latest.lastProgress.episodeLabel}</strong><small className="block truncate">{latest.item.title}</small></span>
+          </button>}
           <button className={`win-nav-item ${railPage === "plugins" ? "is-selected" : ""}`}
             aria-current={railPage === "plugins" ? "page" : undefined}
             onClick={() => { if (railPage !== "plugins") push({ kind: "plugins" }); }}>
@@ -115,13 +129,6 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
           </button>
         </div>
         <div className="win-sidebar-bottom">
-          <button aria-label="我的" className={`win-account ${onTab("profile") ? "is-selected" : ""}`} aria-current={onTab("profile") ? "page" : undefined} onClick={() => setTab("profile")}>
-            <IUser size={25}/>
-            <span className="win-account-copy">
-              <strong>我的片庫</strong>
-              <small>收藏與觀看進度</small>
-            </span>
-          </button>
           <span className="win-sidebar-version">HGhub for {platform === "macos" ? "macOS" : platform === "linux" ? "Linux" : "Windows"} {APP_VERSION}</span>
         </div>
       </div>

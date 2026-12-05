@@ -10,7 +10,7 @@ const bundle = await build({ entryPoints: ['src/components/VideoSurface.tsx'], b
       path === 'react' ? `export const forwardRef=f=>f;export const useRef=v=>globalThis.fixture.useRef(v);export const useEffect=(f,d)=>globalThis.fixture.useEffect(f,d);export const useImperativeHandle=(ref,f)=>{ref.current=f()};` :
       path === 'react/jsx-runtime' ? `export const jsx=(type,props)=>({type,props});export const jsxs=jsx;` :
       path.includes('worker') ? `export default 'worker.js';` :
-      path === 'hls.js' ? `export default class Hls{static isSupported(){return false}}` :
+      path === 'hls.js/light' ? 'export const isSupported=()=>false, getMediaSource=()=>undefined;' : path === 'hls.js' ? `export default class Hls{static isSupported(){return false}}` :
       path.endsWith('client') ? `export const pluginCommand=async()=>{};` : `export const playbackTiming=()=>{};` }));
   } }] });
 const { default: Surface } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`);

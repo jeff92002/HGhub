@@ -121,7 +121,7 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
     assert((await dispatch({action:'library.put',params:{pluginId,item,favorite:true,tracking:true}})).ok);
     assert((await dispatch({action:'library.progress.set',params:{pluginId,mediaId:item.id,episodeId:'episode',positionSec:12}})).ok);
   }
-  await page.reload();await rail.locator('.win-account').click();
+  await page.reload();await rail.getByRole("button",{name:"我的片庫",exact:true}).click();
   await page.getByRole('button',{name:/^歷史/}).click();
   await page.getByRole('button',{name:'選擇歷史',exact:true}).click();
   const selected=page.locator('.library-history .hpp-local-entry').filter({hasText:'偏好測試源'}).filter({hasText:'可設定封面'});

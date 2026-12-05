@@ -1,4 +1,4 @@
-import Hls from "hls.js";
+import { getMediaSource, isSupported } from "hls.js/light";
 import type { Codec } from "./protocol";
 
 export interface MediaCapabilities {
@@ -9,14 +9,14 @@ export interface MediaCapabilities {
 // Use exactly the path VideoSurface selects, including Hls.js's preference for
 // ManagedMediaSource. OS decoder lists do not describe WebView playback.
 export function hlsPlaybackPath(video: HTMLVideoElement): "mse" | "native" | "unsupported" {
-  if (Hls.isSupported()) return "mse";
+  if (isSupported()) return "mse";
   return video.canPlayType("application/vnd.apple.mpegurl") || video.canPlayType("application/x-mpegURL")
     ? "native" : "unsupported";
 }
 
 export function probeMediaCapabilities(): MediaCapabilities {
   const video = document.createElement("video");
-  const mse = Hls.getMediaSource();
+  const mse = getMediaSource();
   const hlsPath = hlsPlaybackPath(video);
   const candidates: [Codec, string[]][] = [
     ["h264", ["avc1.42E01E"]],

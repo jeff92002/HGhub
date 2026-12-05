@@ -2,7 +2,7 @@ name: Windows security build
 
 on:
   push:
-    branches: [security/windows-fixed]
+    branches: [security/windows-fixed, 'build/windows/v*']
   workflow_dispatch:
     inputs:
       version:
@@ -47,6 +47,8 @@ jobs:
         run: |
           cargo build --locked --manifest-path src-tauri/crates/hpp/Cargo.toml --example dev_host
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/test-plugins.mjs --library-scale
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/test-plugins.mjs --guo
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/test-plugins.mjs --guo-slider
@@ -81,6 +83,34 @@ jobs:
           $install = Start-Process $setup.FullName -ArgumentList '/S' -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "Installer exit code $($install.ExitCode)" }
           node scripts/test-youtube-windows.mjs $app.FullName
+      - name: Compare Windows installers from the same executable
+        if: startsWith(github.ref_name, 'build/windows/v')
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "hg-installer-compare"
+          New-Item -ItemType Directory -Force $root | Out-Null
+          $primary = (Get-ChildItem artifacts/*-setup.exe).FullName
+          $clip = (Get-ChildItem test-results/plugins/*/clip.mp4 | Select-Object -First 1).FullName
+          '{"bundle":{"windows":{"nsis":{"compression":"zlib"}}}}' | Set-Content "$root/zlib.json"
+          pnpm tauri bundle --target x86_64-pc-windows-msvc --bundles nsis --config "$root/zlib.json"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $comparison = (Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe).FullName
+          $binaryHash = (Get-FileHash src-tauri/target/x86_64-pc-windows-msvc/release/huangguo-client.exe).Hash
+          foreach ($variant in @("lzma", "zlib")) {
+            $file = if ($variant -eq "lzma") { $primary } else { $comparison }
+            $folder = Join-Path $root $variant
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $result = Start-Process -FilePath $file -ArgumentList "/S /D=$folder" -Wait -PassThru
+            $timer.Stop()
+            if ($result.ExitCode -ne 0) { throw "NSIS install failed: $($result.ExitCode)" }
+            $exe = (Get-ChildItem $folder -Filter "huangguo-client.exe" -Recurse | Select-Object -First 1).FullName
+            if ((Get-FileHash $exe).Hash -ne $binaryHash) { throw "Installed application differs from the build" }
+            $record = "$variant bytes=$((Get-Item $file).Length) installMs=$($timer.ElapsedMilliseconds)"
+            Write-Output $record
+            $record >> $env:GITHUB_STEP_SUMMARY
+            node scripts/measure-windows-playback.mjs $exe $clip $variant
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
       - name: Collect player preview
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f

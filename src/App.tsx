@@ -1,16 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { useStore, type Tab } from "./store";
 import { isMobile } from "./environment";
 import { DesktopRail, DesktopTitleBar } from "./components/DesktopChrome";
 import ResizeHandles from "./components/ResizeHandles";
 import WebsiteIssueDialog from "./plugins/WebsiteIssueDialog";
-import Plugins from "./pages/Plugins";
 import { HostProvider, useHost } from "./plugins/HostContext";
 import { BrowseFrame, PluginRecommendations, PluginSearch } from "./plugins/BrowsePages";
 import PluginCategory from "./plugins/PluginCategory";
 import PluginMediaDetail from "./plugins/PluginMediaDetail";
 import LibraryPage from "./plugins/LibraryPage";
-import ApplicationSettings from "./plugins/ApplicationSettings";
 import SectionPage from "./plugins/SectionPage";
 import LivePage from "./plugins/LivePage";
 import ArticlePage, { ArticleList } from "./plugins/ArticlePage";
@@ -26,6 +24,10 @@ import ImmersiveHome from "./plugins/ImmersiveHome";
 import YouTubePlayer from "./components/YouTubePlayer";
 import { runBack } from "./back";
 import { addPluginListener, invoke } from "@tauri-apps/api/core";
+
+const Plugins = lazy(() => import("./pages/Plugins"));
+const ApplicationSettings = lazy(() => import("./plugins/ApplicationSettings"));
+
 export default function App() { return <HostProvider><Application/></HostProvider>; }
 function Application() {
   const app=useStore(),host=useHost(),[collapsed,setCollapsed]=useState(false),top=app.stack[app.stack.length-1];
@@ -49,7 +51,7 @@ function Application() {
       </div>
       <div className="absolute inset-0" inert={!!top} hidden={app.tab==="home"} style={{bottom:isMobile&&!top?"calc(40px + var(--sab, 0px))":0}}>{app.tab!=="home"&&(!top||top.kind==="media")&&(app.tab==="category"?<PluginCategory open={open} manage={manage} openContent={(kind,pluginId)=>app.push({kind,pluginId})}/>:app.tab==="search"?<PluginSearch open={open} manage={manage}/>:<LibraryPage open={open} manage={manage} settings={()=>app.push({kind:"settings"})}/>)}</div>
       {app.stack.map((page,i)=><div key={page.key} className={`absolute inset-0 ${page.kind==="media"?"":"bg-bg"} ${i===app.stack.length-1?"z-30":i===app.stack.length-2&&top?.kind==="media"&&!app.watching?"pointer-events-none":"invisible pointer-events-none"}`}>
-        {page.kind==="youtube"?(top?.key===page.key && <YouTubePlayer pluginId={page.pluginId} videoId={page.videoId} back={app.pop}/>):page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} onBack={app.pop} manage={manage} active={i===app.stack.length-1} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={i===app.stack.length-1}/>}
+        <Suspense fallback={<p role="status" className="p-4">正在載入…</p>}>{page.kind==="youtube"?(top?.key===page.key && <YouTubePlayer pluginId={page.pluginId} videoId={page.videoId} back={app.pop}/>):page.kind==="plugins"?<Plugins onBack={app.pop} focusId={page.focusId} initialTab={page.initialTab}/>:page.kind==="settings"?<ApplicationSettings onBack={app.pop}/>:page.kind==="section"?<SectionRoute {...page} open={open} onBack={app.pop}/>:page.kind==="media"?<MediaPage pluginId={page.pluginId} mediaId={page.mediaId} start={page.start} onBack={app.pop} manage={manage} active={i===app.stack.length-1} onSwitch={(pluginId,mediaId,start)=>app.replace({kind:"media",pluginId,mediaId,start})}/>:<ContentRoute page={page} active={i===app.stack.length-1}/>}</Suspense>
       </div>)}
       {host.authPrompt&&<div className="hpp-global-auth" role="status"><span>{host.authPrompt.message}</span><button onClick={()=>manage(host.authPrompt?.id)}>前往插件登入</button><button onClick={host.clearAuth}>關閉</button></div>}
       {pendingUpdates(host.updates).length>0&&!top&&<div className="hpp-global-updates" role="status"><span>{pendingUpdates(host.updates).length} 個插件有更新{host.updates.policy.autoInstall?"，將在播放結束後安裝":""}</span><button onClick={()=>manage()}>查看插件更新</button></div>}

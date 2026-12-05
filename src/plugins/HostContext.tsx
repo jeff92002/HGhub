@@ -4,7 +4,7 @@ import type { MediaItem } from "./protocol";
 import { clearMetadataCache } from './metadataCache';
 import { emptyUpdateState, pendingUpdates, tickPluginUpdates, type UpdateState } from "./updateClient";
 
-export interface LocalProgress { pluginId: string; mediaId: string; playlistId?: string; episodeId: string; positionSec: number; durationSec?: number; at: number }
+export interface LocalProgress { pluginId: string; mediaId: string; playlistId?: string; episodeId: string; positionSec: number; durationSec?: number; episodeLabel?: string; at: number }
 export interface LibraryEntry { pluginId: string; mediaId: string; item: MediaItem; favorite: boolean; tracking: boolean; updatedAt: number; lastProgress?: LocalProgress; latestLabel?: string }
 export interface Preferences { progressSourceIds: string[]; largeText: boolean; excludedCategoryIds: string[]; homeMode: "all" | "single" | "multiple"; homeIds: string[]; order: string[]; hiddenHomeIds: string[]; hiddenSections: string[]; sectionOrder: Record<string, string[]>; searchMode: "all" | "single" | "multiple"; searchIds: string[]; mature: boolean; playbackFallback: boolean; autoNext: boolean; homeAutoPlay: boolean }
 const defaults: Preferences = { progressSourceIds: [], largeText: false, excludedCategoryIds: [], homeMode: "all", homeIds: [], order: [], hiddenHomeIds: [], hiddenSections: [], sectionOrder: {}, searchMode: "all", searchIds: [], mature: false, playbackFallback: true, autoNext: true, homeAutoPlay: true };
@@ -21,6 +21,7 @@ function readPreferences(): Preferences {
 const Ctx = createContext<{
   plugins: InstalledPlugin[]; sources: InstalledPlugin[]; library: LibraryEntry[]; error: string; ready: boolean;
   reload: () => Promise<void>; refreshLibrary: () => Promise<void>; prefs: Preferences; setPrefs: (p: Partial<Preferences>) => void;
+  saveProgress: (params: Record<string,unknown>) => Promise<void>;
   put: (pluginId: string, item: MediaItem, changes?: { favorite?: boolean; tracking?: boolean; latestLabel?: string }) => Promise<void>;
   authPrompt: { id: string; message: string } | null; clearAuth: () => void;
   updates: UpdateState; refreshUpdates: () => Promise<void>;
@@ -58,7 +59,26 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   useLayoutEffect(() => { document.documentElement.toggleAttribute("data-large-text", prefs.largeText); }, [prefs.largeText]);
   const setPrefs = useCallback((p: Partial<Preferences>) => setPreferences(old => ({ ...old, ...p })), []);
   useEffect(() => { try { localStorage.setItem("hpp.preferences", JSON.stringify(prefs)); } catch { setError("無法保存顯示偏好"); } }, [prefs]);
-  const refreshLibrary = useCallback(async () => { setLibrary(await pluginCommand<LibraryEntry[]>("library.list")); }, []);
+  // Keep full refreshes, saves and favorites in invocation order, including an
+  // outgoing player's last checkpoint followed immediately by a new episode.
+  const libraryQueue = useRef(Promise.resolve());
+  const runLibrary = useCallback((work: () => Promise<void>) => {
+    const result = libraryQueue.current.then(work);
+    libraryQueue.current = result.catch(() => {});
+    return result;
+  }, []);
+  const mergeEntry = useCallback((entry: LibraryEntry) => {
+    setLibrary(old => {
+      const i = old.findIndex(e => e.pluginId === entry.pluginId && e.mediaId === entry.mediaId);
+      if (i < 0) return [...old, entry];
+      const next = old.slice(); next[i] = entry; return next;
+    });
+  }, []);
+  const saveProgress = useCallback((params: Record<string,unknown>) => runLibrary(async () => {
+    const entry = await pluginCommand<LibraryEntry>("library.progress.set", {...params, returnEntry:true});
+    mergeEntry(entry);
+  }), [runLibrary, mergeEntry]);
+  const refreshLibrary = useCallback(() => runLibrary(async () => { setLibrary(await pluginCommand<LibraryEntry[]>("library.list")); }), [runLibrary]);
   const reload = useCallback(async () => {
     try { setPlugins(await pluginCommand<InstalledPlugin[]>("list")); setError(""); }
     catch (e) { setError(pluginError(e)); } finally { setReady(true); }
@@ -73,6 +93,6 @@ export function HostProvider({ children }: { children: React.ReactNode }) {
   const sources = useMemo(() => plugins.filter(p => p.enabled && p.meta.kind !== "resolver" && ["ready", "unloaded"].includes(p.status) && (prefs.mature || !p.meta.mature)).sort((a,b) => {
     const index = (id: string) => { const n=prefs.order.indexOf(id);return n<0?10000:n; }; return index(a.meta.id)-index(b.meta.id);
   }), [plugins, prefs]);
-  const put = useCallback(async (pluginId: string, item: MediaItem, changes = {}) => { await pluginCommand("library.put", { pluginId, item, ...changes }); await refreshLibrary(); }, [refreshLibrary]);
-  return <Ctx.Provider value={{ plugins, sources, library, error, ready, reload, refreshLibrary, prefs, setPrefs, put, authPrompt, clearAuth: () => setAuthPrompt(null), updates, refreshUpdates }}>{children}</Ctx.Provider>;
+  const put = useCallback(async (pluginId: string, item: MediaItem, changes = {}) => runLibrary(async () => { mergeEntry(await pluginCommand<LibraryEntry>("library.put", { pluginId, item, ...changes })); }), [runLibrary, mergeEntry]);
+  return <Ctx.Provider value={{ plugins, sources, library, error, ready, reload, refreshLibrary, prefs, setPrefs, put, saveProgress, authPrompt, clearAuth: () => setAuthPrompt(null), updates, refreshUpdates }}>{children}</Ctx.Provider>;
 }

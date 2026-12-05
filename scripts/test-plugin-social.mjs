@@ -13,7 +13,7 @@ export async function testPluginSocial({ page, dispatch, root, base, output, rep
   };
   const detail = page.getByRole("dialog", { name: "作品詳情", exact: true });
   const openDetail = async () => {
-    await rail.getByRole("button", { name: "我的", exact: true }).click();
+    await rail.getByRole("button", { name: "我的片庫", exact: true }).click();
     await page.getByRole("navigation", {name:"片庫分欄"}).getByRole("button", {name:/^收藏/}).click();
     await page.locator(".hpp-local-entry").filter({ has: page.getByRole("heading", { name: "虛構互動作品", exact: true }) }).getByRole("button", { name: "查看作品", exact: true }).click();
     await detail.getByRole("heading", { name: "虛構互動作品", exact: true }).waitFor();

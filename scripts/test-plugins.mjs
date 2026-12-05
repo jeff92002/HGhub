@@ -117,7 +117,10 @@ try {
   await page.route("**/*", route => { const url = route.request().url(); if (url.includes("/__hpp_test_ipc") || new URL(url).hostname === "127.0.0.1") return route.fallback(); report.external.push(url); return route.abort(); });
   if (!process.argv.includes("--frontend") && !process.argv.includes("--experience")) await page.addInitScript(() => { if (!localStorage.getItem("hpp.preferences")) localStorage.setItem("hpp.preferences", JSON.stringify({ homeMode: "multiple", homeIds: [], autoNext: false })); });
   await page.goto(`${ui}tests/plugins.html`);
-  if (process.argv.includes("--guo-key-auth")) {
+  if (process.argv.includes("--library-scale")) {
+    const {testLibraryScale} = await import("./test-library-scale.mjs");
+    await testLibraryScale({page,dispatch,base,report});
+  } else if (process.argv.includes("--guo-key-auth")) {
     const { testGuoKeyAuth } = await import("./test-guo-key-auth.mjs");
     await testGuoKeyAuth({dispatch, distributionBase, distributionFiles, distributionRequests, report});
   } else if (process.argv.includes("--cover-scroll")) {
@@ -270,7 +273,7 @@ try {
   await page.evaluate(() => { const video = document.querySelector("video"); video.currentTime = 2; video.pause(); });
   await page.waitForFunction(() => document.querySelector("video")?.paused);
   await leavePlayer(page);
-  await rail.locator(".win-account").click();
+  await rail.getByRole("button",{name:"我的片庫",exact:true}).click();
   await page.getByRole("navigation", { name: "片庫分欄" }).getByRole("button", { name: /^歷史/ }).click();
   await page.getByRole("button", { name: "繼續觀看", exact: true }).click();
   await chooseEpisode(page, '普通影片');
@@ -434,7 +437,7 @@ try {
   assert((await dispatch({action:"import",params:{code:formCode}})).ok);
   assert((await dispatch({action:"call",params:{id:"fixture.forms",method:"auth.submit",args:{methodId:"direct",values:{}},requestId:"cloud-login"}})).ok);
   await page.reload();
-  await rail.getByRole("button", { name: "我的", exact: true }).click();
+  await rail.getByRole("button", { name: "我的片庫", exact: true }).click();
   await page.getByRole("button", { name: "來自片源", exact: true }).click();
   const account=page.locator("section.hpp-account").filter({has:page.getByRole("heading",{name:"虛構帳戶與表單",exact:true})});
   await account.getByText("虛構觀眾",{exact:true}).waitFor();
@@ -446,7 +449,7 @@ try {
   await page.locator(".hpp-local-library").getByRole("heading",{name:"雲端虛構收藏",exact:true}).waitFor();
   assert((await dispatch({action:"library.put",params:{pluginId:"fixture.forms",item:{id:"cloud-one",title:"雲端虛構收藏"},tracking:true}})).ok);
   await page.reload();
-  await rail.getByRole("button", { name: "我的", exact: true }).click();
+  await rail.getByRole("button", { name: "我的片庫", exact: true }).click();
   await page.getByRole("button",{name:"只看追更",exact:true}).click();
   await page.getByRole("button",{name:"檢查追更",exact:true}).click();
   await page.getByText(/更新至第七集/).waitFor();
@@ -457,7 +460,7 @@ try {
   await page.screenshot({path:join(output,"plugin-library.png")});
   await dispatch({action:"remove",params:{id:"fixture.forms"}});
   await page.reload();
-  await rail.getByRole("button",{name:"我的",exact:true}).click();
+  await rail.getByRole("button",{name:"我的片庫",exact:true}).click();
   const unavailable=page.locator(".hpp-local-library .hpp-local-entry").filter({has:page.getByRole("heading",{name:"雲端虛構收藏",exact:true})});
   await unavailable.getByText(/來源不可用/).waitFor();assert(await unavailable.getByRole("button",{name:"查看作品",exact:true}).isDisabled());
   report.passed.push("My page provider account, cloud-list import into local favorites, batched tracking updates, unsolicited update IDs ignored and removed-provider favorites retained as unavailable");

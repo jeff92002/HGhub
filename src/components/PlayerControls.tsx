@@ -105,7 +105,7 @@ export default function PlayerControls({
         <button className="player-control" aria-label="畫中畫" data-tooltip="畫中畫" onClick={onPip}><IPip size={20}/></button>
         <button className="player-control" aria-label="鎖定播放控制" data-tooltip="鎖定播放控制" onClick={onLock}><ILockF size={18}/></button>
         {onFavorite&&<button className={`player-control ${favorite?"is-on":""}`} aria-label={favorite?"取消本地收藏":"本地收藏"} aria-pressed={favorite} data-tooltip={favorite?"取消收藏":"收藏"} onClick={onFavorite}>{favorite?<IHeartF size={20}/>:<IHeart size={20}/>}</button>}
-        {onEpisodes&&<button className="player-control" aria-label="選集" aria-expanded={episodesOpen} data-tooltip="選集 E" onClick={onEpisodes}><IList size={21}/></button>}
+        {onEpisodes&&<button className="player-control episode-control" aria-label="選集" aria-expanded={episodesOpen} data-tooltip="選集 E" onClick={onEpisodes}><IList size={21}/><span>選集</span></button>}
         <button className="player-control" aria-label={fullscreen ? "退出全屏" : "全屏"} data-tooltip={fullscreen ? "退出全屏 Esc" : "全屏 F"} onClick={onFullscreen}>
           {fullscreen ? <ICompress size={19} strokeWidth={1.6} /> : <IExpand size={19} strokeWidth={1.6} />}
         </button>

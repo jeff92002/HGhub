@@ -64,7 +64,7 @@ export function useAssetUrls(pluginId: string, assets: ImageRef[]) {
         setVisible(prepared);
       }
     }
-    void prepare().catch(() => { /* Existing covers remain usable if the next batch fails. */ });
+    void Promise.resolve().then(prepare).catch(() => { /* Existing covers remain usable if the next batch fails. */ });
     return () => { live = false; };
   }, [pluginId, encoded]);
   return visible?.owner === pluginId && hasPrefix(keys, visible.keys) ? visible.urls : emptyUrls;

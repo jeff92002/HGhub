@@ -131,8 +131,8 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     if (!c || c.external || !d) return;
     // The library stores a media card. Episode lists can contain thousands of rows.
     const { playlists, seasons, people, trailers, interaction, related, ...item } = d as Partial<MediaDetail>;
-    await pluginCommand("library.progress.set", { pluginId: plugin.meta.id, item, mediaId, playlistId: c.playlistId, episodeId: c.ep.id, positionSec: seconds, durationSec: c.ep.durationSec });
-    await latestHost.current.refreshLibrary();
+    await latestHost.current.saveProgress({ pluginId: plugin.meta.id, item, mediaId, playlistId: c.playlistId, episodeId: c.ep.id, positionSec: seconds, durationSec: c.ep.durationSec,
+      episodeLabel: c.ep.label || `第 ${c.ep.episodeNumber ?? c.ep.index} 集` });
   };
   const saveRef = useRef(save); saveRef.current = save;
   useEffect(() => { if (detail) storeMetadata(plugin, 'media.getDetail', { id: mediaId }, detail); }, [detail]);

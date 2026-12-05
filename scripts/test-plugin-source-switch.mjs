@@ -89,7 +89,7 @@ export async function testPluginSourceSwitch({ page, dispatch, root, base, outpu
   assert.equal((await inspect(ids[1])).playback.episodeId, "b:ambiguous:two");
   // Return to original via the local library and select a paged candidate.
   await leavePlayer(page);
-  await rail.getByRole("button", { name: "我的", exact: true }).click();
+  await rail.getByRole("button", { name: "我的片庫", exact: true }).click();
   const originalCard = page.locator(".hpp-local-entry").filter({ hasText: "原始虛構源", has: page.getByRole("button", { name: "查看作品", exact: true }) });
   await originalCard.locator("summary").click();
   await originalCard.getByRole("button", { name: "關聯來源", exact: true }).click();

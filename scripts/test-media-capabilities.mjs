@@ -4,9 +4,9 @@ import { build } from 'esbuild';
 const bundle = await build({ entryPoints: ['src/plugins/mediaCapabilities.ts', 'src/plugins/client.ts'],
   outdir: 'unused', bundle: true, write: false, format: 'esm', platform: 'node',
   plugins: [{ name: 'capability-fixture', setup(build) {
-    build.onResolve({ filter: /^(hls\.js|@tauri-apps\/api\/core)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
-    build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'hls.js'
-      ? `export default {isSupported:()=>globalThis.fixture.hls, getMediaSource:()=>globalThis.fixture.mse};`
+    build.onResolve({ filter: /^(hls\.js(?:\/light)?|@tauri-apps\/api\/core)$/ }, args => ({ path: args.path, namespace: 'fixture' }));
+    build.onLoad({ filter: /.*/, namespace: 'fixture' }, ({ path }) => ({ contents: path === 'hls.js/light'
+      ? `export const isSupported=()=>globalThis.fixture.hls, getMediaSource=()=>globalThis.fixture.mse;`
       : `export const invoke=(...args)=>globalThis.fixture.invoke(...args);` }));
   } }],
 });

@@ -10,6 +10,8 @@ import { useStore } from "../store";
 import { useAssetUrls } from './MediaCards';
 import { readMetadata } from './metadataCache';
 
+import { activateBundled, type BundledSource } from "./bundledSources";
+
 type QueueItem = { plugin: InstalledPlugin; item: MediaItem };
 type SourcePage = { method: string; args: Record<string, unknown>; cursor?: string; done: boolean; seen: Set<string> };
 const shuffle = <T,>(items: T[]) => {
@@ -30,8 +32,39 @@ export default function ImmersiveHome(props: { open: OpenMedia; manage: () => vo
   const available = playbackSources(sources);
   const hasSelection = prefs.homeMode === "all" ? available.length > 0 : available.some(p => prefs.homeIds.includes(p.meta.id));
   if (!active && !visited) return null;
+  if (ready && !sources.length) return <FirstSource/>;
   if (!prefs.homeAutoPlay && !started) return <div className="legacy-home bg-black flex flex-col items-center justify-center gap-4 text-white/60 text-xs"><Logo size={42}/>{!ready ? <p>正在載入…</p> : <>{hasSelection && <button className="rounded-full px-5 py-2 bg-white/10" onClick={() => setStarted(true)}>開始首頁播放</button>}<button onClick={available.length ? props.settings : props.manage}>{available.length ? "選擇片源" : "添加片源"}</button></>}</div>;
   return <HomePlayback {...props}/>;
+}
+
+function FirstSource() {
+  const host = useHost(), app = useStore(), request = usePluginRequests();
+  const [source, setSource] = useState<BundledSource>();
+  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const installed = host.plugins.find(p => p.meta.id === "guo.hongguo");
+  useEffect(() => {
+    let active = true;
+    void request<BundledSource[]>("distribution.builtins").then(s => {
+      if (active) setSource(s.find(item => item.id === "guo.hongguo"));
+    }).catch(e => { if (active) setError(pluginError(e)); });
+    return () => { active = false; };
+  }, [request]);
+  const enable = async () => {
+    if (!source) return;
+    setBusy(true); setError("");
+    try {
+      if (installed) await request("enable", {id:source.id,enabled:true});
+      else await activateBundled(request, source);
+      await host.reload();
+    } catch (e) { setError(pluginError(e)); }
+    finally { setBusy(false); }
+  };
+  return <div className="legacy-home flex flex-col items-center justify-center gap-4">
+    <Logo size={42}/><h2>選擇第一個片源</h2>
+    {source && (!installed || installed.origin?.kind === "builtin" && !installed.enabled) && <button className="rounded-lg bg-primary text-on-pc px-5 py-2" disabled={busy} onClick={() => void enable()}>{busy ? "正在啟用…" : "啟用內置紅果"}</button>}
+    <button className="rounded-lg bg-s2 text-on px-5 py-2" onClick={() => app.push({kind:"plugins",initialTab:"import"})}>匯入其他片源</button>
+    <Notice error={error}/>
+  </div>;
 }
 
 function HomePlayback({ open, manage, settings, active = true }: { open: OpenMedia; manage: () => void; settings: () => void; active?: boolean }) {

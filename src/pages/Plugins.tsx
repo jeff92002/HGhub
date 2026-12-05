@@ -10,21 +10,21 @@ import { isMobile } from "../environment";
 import { registerBackHandler } from "../back";
 import { movedBefore } from "../plugins/HomeArrangement";
 const statuses: Record<InstalledPlugin["status"], string> = { ready: "已就緒", unloaded: "待載入", failed: "運行失敗", incompatible: "不兼容", disabled: "已停用" };
-interface BundledSource { id: string; name: string; location: string }
+import { activateBundled, type BundledSource } from "../plugins/bundledSources";
 function ErrorMessage({ error }: { error: string }) { return error ? <div className="hpp-error" role="alert">{error}</div> : null; }
-export default function Plugins({onBack,focusId}: {onBack:()=>void;focusId?:string}) {
+export default function Plugins({onBack,focusId,initialTab}: {onBack:()=>void;focusId?:string;initialTab?:"installed"|"import"}) {
   const host=useHost();
   const plugins=host.plugins.filter(p=>host.prefs.mature||!p.meta.mature);
-  return <div className={`hpp-page hpp-plugins-page refined-page${isMobile ? " refined-mobile" : ""}`}><ErrorMessage error={host.error}/><PluginManagement plugins={plugins} reload={host.reload} focusId={focusId} onBack={onBack}/></div>;
+  return <div className={`hpp-page hpp-plugins-page refined-page${isMobile ? " refined-mobile" : ""}`}><ErrorMessage error={host.error}/><PluginManagement plugins={plugins} reload={host.reload} focusId={focusId} initialTab={initialTab} onBack={onBack}/></div>;
 }
-function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: InstalledPlugin[]; reload: () => Promise<void>; focusId?: string; onBack: () => void }) {
+function PluginManagement({ plugins, reload, focusId = "", initialTab = "installed", onBack }: { plugins: InstalledPlugin[]; reload: () => Promise<void>; focusId?: string; initialTab?:"installed"|"import"; onBack: () => void }) {
   const request = usePluginRequests();
   const { plugins: installedPlugins, prefs, setPrefs } = useHost();
   const drag = useRef<{ id: string; kind: "source" | "resolver"; pointerId: number; startY: number; y: number; timer: number; active: boolean; targetId: string; after: boolean } | null>(null);
   const [dragging, setDragging] = useState<{ id: string; offsetY: number } | null>(null), [dropTarget, setDropTarget] = useState<{ id: string; edge: "before" | "after" } | null>(null);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false);
   const [options, setOptions] = useState<string | null>(focusId || null);
-  const [tab, setTab] = useState<"installed" | "import">("installed");
+  const [tab, setTab] = useState<"installed" | "import">(initialTab);
   useEffect(() => { if (focusId) { setOptions(focusId); setTab("installed"); } }, [focusId]);
   const perform = async (action: string, params: Record<string, unknown>) => { setBusy(true); setError(""); try { await request(action, params); await reload(); } catch (e) { setError(pluginError(e)); } finally { setBusy(false); } };
   const [bundled, setBundled] = useState<BundledSource[]>([]);
@@ -39,18 +39,7 @@ function PluginManagement({ plugins, reload, focusId = "", onBack }: { plugins: 
   const enableBundled = async (source: BundledSource) => {
     setBusy(true); setError("");
     try {
-      const preview = await request<{token: string; items: {id: string; key: string}[]}>("distribution.preview", {locations: [source.location]});
-      const item = preview.items.find(entry => entry.id === source.id);
-      if (!item) {
-        await request("distribution.discard", {token: preview.token});
-        throw new Error("內置片源資料不符，請重新安裝 HGhub");
-      }
-      const result = await request<{items: {error?: unknown; plugin?: InstalledPlugin}[]}>("distribution.apply", {
-        token: preview.token, selected: [item.key], installOnly: false,
-      });
-      await reload();
-      const failure = result.items[0]?.error || result.items[0]?.plugin?.error;
-      if (failure) setError(pluginError(failure));
+      await activateBundled(request, source); await reload();
     } catch (e) { setError(pluginError(e)); }
     finally { setBusy(false); }
   };

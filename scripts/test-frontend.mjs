@@ -117,7 +117,7 @@ export async function testFrontend({ page, browser, dispatch, base, ui, root, ou
   await page.waitForFunction(()=>document.querySelector(".mode-full video")?.currentTime>.2);
   assert.equal(await page.locator(".desktop-controls").count(),1);
   await page.getByRole("button",{name:"返回",exact:true}).click();
-  await rail.locator(".win-account").click();
+  await rail.getByRole("button",{name:"我的片庫",exact:true}).click();
   await page.getByRole("button",{name:"查看作品",exact:true}).first().click();
   await page.getByRole("dialog", {name:"作品詳情"}).waitFor();
   assert.equal(await page.locator("video:visible").count(),0);

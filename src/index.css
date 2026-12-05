@@ -553,3 +553,8 @@ html[data-large-text] { --hg-text-scale: 1.25; }
 html[data-large-text] :is(.refined-settings-group, .refined-plugin-detail, .hpp-search) { overflow-wrap: anywhere; }
 html[data-large-text] .settings-select { max-width: 100%; height: auto; }
 html[data-large-text] .plugin-maintenance { flex-wrap: wrap; }
+
+.hg-settings-links {display:flex;flex-wrap:wrap;gap:8px;padding:8px 16px;border-bottom:1px solid var(--p-s3)}
+.hg-settings-links button {padding:6px 12px;color:var(--p-on);border:1px solid var(--p-s4);border-radius:8px;background:var(--p-s2)}
+.hg-settings-links button:hover,.hg-settings-links button:focus-visible {border-color:var(--p-primary)}
+.player-control.episode-control {width:auto;min-width:44px;gap:4px;padding-inline:6px;white-space:nowrap}

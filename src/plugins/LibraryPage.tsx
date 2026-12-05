@@ -1,11 +1,11 @@
 import CoverImage from './CoverImage';
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BrowseFrame, EmptySources, Notice, type OpenMedia } from "./BrowsePages";
 import { useHost, libraryKey, type LibraryEntry } from "./HostContext";
 import { onPluginAuthFailure, onPluginAuthSuccess, pluginCommand, pluginError, type InstalledPlugin } from "./client";
 import { usePluginRequests } from "./usePluginRequests";
 import { useAssetUrls } from "./MediaCards";
-import type { UserProfile } from "./protocol";
+import type { ImageRef, UserProfile } from "./protocol";
 import CloudLibrary from "./CloudLibrary";
 import { isMobile } from "../environment";
 import { pendingUpdates } from "./updateClient";
@@ -17,10 +17,32 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   const [filter,setFilter]=useState("");
   const [selecting, setSelecting] = useState(false), [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState(""), [busy, setBusy] = useState(false), [notice, setNotice] = useState("");
-  const visible = host.library.filter(e => kind === "history" ? !!e.lastProgress : trackingOnly ? e.tracking : e.favorite)
+  const visible = useMemo(() => host.library.filter(e => kind === "history" ? !!e.lastProgress : trackingOnly ? e.tracking : e.favorite)
     .filter(e => host.prefs.mature || !host.plugins.find(p => p.meta.id === e.pluginId)?.meta.mature)
     .filter(e=>e.item.title.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
-    .sort((a, b) => kind === "history" ? (b.lastProgress?.at || 0) - (a.lastProgress?.at || 0) : b.updatedAt - a.updatedAt);
+    .sort((a, b) => kind === "history" ? (b.lastProgress?.at || 0) - (a.lastProgress?.at || 0) : b.updatedAt - a.updatedAt), [host.library, host.plugins, host.prefs.mature, kind, trackingOnly, filter]);
+  const batches = useMemo(() => {
+    const sources = new Map(host.sources.map(p => [p.meta.id, p]));
+    const groups = new Map<string, Map<string, ImageRef>>();
+    if (kind !== "cloud") for (const {pluginId, item} of visible) {
+      if (!item.cover || !sources.has(pluginId)) continue;
+      let assets = groups.get(pluginId);
+      if (!assets) groups.set(pluginId, assets = new Map());
+      assets.set(JSON.stringify(item.cover), item.cover);
+    }
+    return [...groups].map(([id, assets]) => ({
+      id, revision:sources.get(id)!.revision, assets:[...assets.keys()].sort().map(key => assets.get(key)!),
+    }));
+  }, [visible, host.sources, kind]);
+  const [posters, setPosters] = useState<Map<string, Map<string, string>>>(() => new Map());
+  const publish = useCallback((id: string, images?: Map<string, string>) => {
+    setPosters(old => {
+      const next = new Map(old);
+      if (images) next.set(id, images); else next.delete(id);
+      return next;
+    });
+  }, []);
+  const poster = (entry: LibraryEntry) => posters.get(entry.pluginId)?.get(JSON.stringify(entry.item.cover));
   useEffect(() => { setSelecting(false); setSelected([]); }, [kind]);
   const selectedEntries = visible.filter(entry => selected.includes(libraryKey(entry.pluginId, entry.mediaId)));
   const removeHistory = async (all: boolean) => {
@@ -55,20 +77,29 @@ export default function LibraryPage({ open, manage, settings }: { open: OpenMedi
   const tabs = <nav className="hpp-library-tabs" aria-label="片庫分欄">{([["favorite","收藏",IStar],["cloud","來自片源",IUser],["history","歷史",IHist]] as const).map(([id,label,Icon])=><button key={id} aria-pressed={kind===id} onClick={()=>setKind(id)}><Icon size={15}/>{label}{!isMobile&&id!=="cloud"&&" ("+host.library.filter(e=>id==="history"?e.lastProgress:e.favorite).length+")"}</button>)}</nav>;
   const pluginEntry = <button className="library-plugin-entry" onClick={()=>manage()}><span className="library-plugin-icon"><ICpu size={20}/></span><span><strong>{isMobile?"插件中心":"管理片源插件"}</strong>{isMobile&&<small>{host.sources.length} 個來源已啓用 · 導入、帳戶與線路</small>}</span>{pendingUpdates(host.updates).length>0&&<span className="library-update-badge">{pendingUpdates(host.updates).length} 個更新</span>}<IChevR size={16}/></button>;
   return <div className={"hpp-page hpp-library-page refined-page"+(isMobile?" refined-mobile":"")}><header className="hpp-header"><div><h1>{isMobile?"我的":"我的片庫"}</h1>{!isMobile&&<p className="library-subtitle">本地收藏、跨片源續播進度與追更動態僅保存在本機</p>}</div>{!isMobile&&pluginEntry}<button aria-label="設定" onClick={settings} className="library-settings"><ISettings size={21}/></button></header>{isMobile&&tabs}<div className="hpp-scroll"><div className="hpp-content">
+    {batches.map(batch => <LibraryPosters key={JSON.stringify([batch.id,batch.revision])} {...batch} publish={publish}/>)}
     {isMobile&&pluginEntry}<div className="library-control-bar">{!isMobile&&tabs}
 <input className="library-filter" aria-label="篩選片庫作品" placeholder="篩選片庫作品…" value={filter} onChange={e=>setFilter(e.target.value)} hidden={kind==="cloud"}/><span className="library-count" hidden={kind==="cloud"}>{visible.length} {kind==="history"?"條記錄":"部作品"}{isMobile?" · 僅保存在本機":""}</span>      <div className="hpp-library-toolbar" hidden={kind==="cloud"}>{kind==="favorite"?<><button aria-pressed={trackingOnly} onClick={()=>setTrackingOnly(v=>!v)}>只看追更</button>{(!isMobile||trackingOnly)&&<button disabled={busy} onClick={()=>void checkUpdates()}>{busy?"檢查中…":"檢查追更"}</button>}</>:<>{selecting?<><button disabled={busy} onClick={()=>setSelected(visible.slice(0,500).map(e=>libraryKey(e.pluginId,e.mediaId)))}>{visible.length>500?"選擇前 500 條":"全選當前列表"}</button><button disabled={busy||!selectedEntries.length} onClick={()=>void removeHistory(false)}>刪除所選 ({selectedEntries.length})</button><button disabled={busy} onClick={()=>{setSelecting(false);setSelected([]);}}>取消選擇</button></>:<><button disabled={busy||!visible.length} onClick={()=>setSelecting(true)}>選擇歷史</button><button disabled={busy||!visible.length} onClick={()=>void removeHistory(true)}>清空觀看歷史</button></>}</>}</div></div>    <Notice error={error || host.error}/>{notice && <p role="status">{notice}</p>}
     {kind === "cloud" ? <><p className="hpp-library-caption">登入各片源，查看它們的收藏與觀看記錄。</p>{accounts.map(p=><Account key={p.meta.id+p.revision} plugin={p} open={open} manage={()=>manage(p.meta.id)}/>)}{!accounts.length&&<div className="hpp-empty"><IUser size={36}/><h2>還沒有可用的片源帳戶</h2><p>添加支持帳戶或雲端片庫的資料源後，即可在這裏查看。</p><button onClick={()=>manage()}>前往插件中心</button></div>}</> : <>
 
-      {kind==="favorite"&&!trackingOnly&&visible.some(e=>e.tracking)&&<section className="library-tracking"><h2>正在追更 · 最新動態</h2><div>{visible.filter(e=>e.tracking).map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={true} fail={setError} compact/>)}</div></section>}
-      <h2 className="library-grid-title">{kind==="history"?"觀看歷史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section className={"hpp-local-library"+(kind==="history"?" library-history":"")}>{visible.map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} open={open} history={kind==="history"} fail={setError} selection={kind==="history"&&selecting?{checked:selected.includes(libraryKey(entry.pluginId,entry.mediaId)),disabled:busy||selected.length>=500&&!selected.includes(libraryKey(entry.pluginId,entry.mediaId)),change:checked=>setSelected(old=>checked?[...old,libraryKey(entry.pluginId,entry.mediaId)]:old.filter(key=>key!==libraryKey(entry.pluginId,entry.mediaId)))}:undefined}/>)}</section>
+      {kind==="favorite"&&!trackingOnly&&visible.some(e=>e.tracking)&&<section className="library-tracking"><h2>正在追更 · 最新動態</h2><div>{visible.filter(e=>e.tracking).map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} cover={poster(entry)} open={open} history={true} fail={setError} compact/>)}</div></section>}
+      <h2 className="library-grid-title">{kind==="history"?"觀看歷史":trackingOnly?"追更中的作品":"全部收藏"}</h2><section className={"hpp-local-library"+(kind==="history"?" library-history":"")}>{visible.map(entry=><LibraryCard key={libraryKey(entry.pluginId,entry.mediaId)} entry={entry} cover={poster(entry)} open={open} history={kind==="history"} fail={setError} selection={kind==="history"&&selecting?{checked:selected.includes(libraryKey(entry.pluginId,entry.mediaId)),disabled:busy||selected.length>=500&&!selected.includes(libraryKey(entry.pluginId,entry.mediaId)),change:checked=>setSelected(old=>checked?[...old,libraryKey(entry.pluginId,entry.mediaId)]:old.filter(key=>key!==libraryKey(entry.pluginId,entry.mediaId)))}:undefined}/>)}</section>
       {!visible.length&&<div className="hpp-empty">{kind==="history"?<IHist size={38}/>:<IStar size={38}/>}<h2>{kind==="history"?"你的下一段故事，從這裏繼續":trackingOnly?"還沒有追更作品":"把喜歡的作品，留在這裏"}</h2><p>{kind==="history"?"播放過的作品與觀看進度會自動保存。":"在播放器或作品詳情中收藏，無需登入。"}</p></div>}
     </>}
   </div></div></div>;
 }
-function LibraryCard({entry,open,history,fail,compact=false,selection}:{compact?:boolean;entry:LibraryEntry;open:OpenMedia;history:boolean;fail:(error:string)=>void;selection?:{checked:boolean;disabled:boolean;change:(checked:boolean)=>void}}) {
+function LibraryPosters({id, assets, publish}: {id:string; assets:ImageRef[]; publish:(id:string, images?:Map<string,string>)=>void}) {
+  const urls = useAssetUrls(id, assets);
+  useEffect(() => {
+    publish(id, new Map(urls.map((url,i) => [JSON.stringify(assets[i]), url])));
+    return () => publish(id);
+  }, [id, assets, urls, publish]);
+  return null;
+}
+function LibraryCard({entry,cover,open,history,fail,compact=false,selection}:{cover?:string;compact?:boolean;entry:LibraryEntry;open:OpenMedia;history:boolean;fail:(error:string)=>void;selection?:{checked:boolean;disabled:boolean;change:(checked:boolean)=>void}}) {
   const host=useHost(),plugin=host.sources.find(p=>p.meta.id===entry.pluginId),installed=host.plugins.find(p=>p.meta.id===entry.pluginId);
-  const urls=useAssetUrls(entry.pluginId,plugin&&entry.item.cover?[entry.item.cover]:[]),progress=entry.lastProgress;
-  return <article className={"hpp-local-entry"+(compact?" library-tracking-card":"")}>{selection&&<label className="history-selection"><input type="checkbox" aria-label={"選擇歷史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>選擇</label>}<button className="hpp-library-cover" aria-label={history ? "繼續觀看" : "查看作品"} disabled={!plugin?.methods.includes("media.getDetail")} onClick={()=>open(entry.pluginId,entry.mediaId)}><div className="hpp-poster">{urls[0]?<CoverImage src={urls[0]} alt="" loading="lazy"/>:<span>{entry.item.title.slice(0,2)}</span>}{!compact&&<small>{!plugin?"來源不可用":entry.latestLabel|| (history?"繼續觀看":entry.tracking?"追更中":"已收藏")}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}</div><h3>{entry.item.title}</h3></button><p className="hpp-muted">{installed?.meta.name||"來源已移除"}{history&&progress?` · 看到 ${Math.floor(progress.positionSec/60)}:${String(Math.floor(progress.positionSec%60)).padStart(2,"0")}`:""}</p>{compact&&<button className="primary library-continue" disabled={!plugin?.methods.includes("media.getDetail")} onClick={()=>open(entry.pluginId,entry.mediaId)}>{progress?"繼續觀看":"查看作品"}</button>}<details><summary aria-label={"管理作品 · "+entry.item.title}>•••</summary>{entry.favorite&&<button onClick={()=>void host.put(entry.pluginId,entry.item,{favorite:false}).catch(e=>fail(pluginError(e)))}>取消本地收藏</button>}<AssociatedSources entry={entry} open={open}/></details></article>;
+  const progress=entry.lastProgress;
+  return <article className={"hpp-local-entry"+(compact?" library-tracking-card":"")}>{selection&&<label className="history-selection"><input type="checkbox" aria-label={"選擇歷史 · "+entry.item.title} checked={selection.checked} disabled={selection.disabled} onChange={e=>selection.change(e.target.checked)}/>選擇</label>}<button className="hpp-library-cover" aria-label={history ? "繼續觀看" : "查看作品"} disabled={!plugin?.methods.includes("media.getDetail")} onClick={()=>open(entry.pluginId,entry.mediaId)}><div className="hpp-poster">{cover?<CoverImage src={cover} alt="" loading="lazy"/>:<span>{entry.item.title.slice(0,2)}</span>}{!compact&&<small>{!plugin?"來源不可用":entry.latestLabel|| (history?"繼續觀看":entry.tracking?"追更中":"已收藏")}</small>}{progress?.durationSec&&<progress max={progress.durationSec} value={progress.positionSec}/>}</div><h3>{entry.item.title}</h3></button><p className="hpp-muted">{installed?.meta.name||"來源已移除"}{history&&progress?` · 看到 ${Math.floor(progress.positionSec/60)}:${String(Math.floor(progress.positionSec%60)).padStart(2,"0")}`:""}</p>{compact&&<button className="primary library-continue" disabled={!plugin?.methods.includes("media.getDetail")} onClick={()=>open(entry.pluginId,entry.mediaId)}>{progress?"繼續觀看":"查看作品"}</button>}<details><summary aria-label={"管理作品 · "+entry.item.title}>•••</summary>{entry.favorite&&<button onClick={()=>void host.put(entry.pluginId,entry.item,{favorite:false}).catch(e=>fail(pluginError(e)))}>取消本地收藏</button>}<AssociatedSources entry={entry} open={open}/></details></article>;
 }
 function AssociatedSources({ entry, open }: { entry: LibraryEntry; open: OpenMedia }) {
   const host = useHost(), request = usePluginRequests(), [expanded, setExpanded] = useState(false);

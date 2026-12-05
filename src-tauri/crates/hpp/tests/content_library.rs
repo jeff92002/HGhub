@@ -341,3 +341,47 @@ async fn capability_discovery_and_removal_keep_local_library() {
         "failed"
     );
 }
+
+#[test]
+fn checkpoints_keep_old_libraries_small_and_cannot_restore_deleted_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.json");
+    let mut entries = serde_json::Map::new();
+    for n in 0..100 {
+        let id = n.to_string();
+        let key = serde_json::to_string(&["a", &id]).unwrap();
+        entries.insert(key, json!({"pluginId":"a","mediaId":id,"item":{"id":id,"title":"Film"},"favorite":true,"tracking":false,"updatedAt":1}));
+    }
+    let legacy = serde_json::to_vec(&json!({"entries":entries,"progress":{}})).unwrap();
+    std::fs::write(&path,&legacy).unwrap();
+    let library = Library::open(path.clone()).unwrap();
+    let mut args = json!({"pluginId":"a","mediaId":"8","playlistId":"a","episodeId":"1","positionSec":5});
+    for (episode, seconds) in [("1",5),("2",17),("1",8)] {
+        args["episodeId"] = json!(episode);
+        args["positionSec"] = json!(seconds);
+        library.operation("progress.set",&args).unwrap();
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), legacy);
+    let directory = dir.path().join(".library-progress-0");
+    let records: Vec<_> = std::fs::read_dir(&directory).unwrap().map(|r| {
+        let file = r.unwrap().path();
+        (file.file_name().unwrap().to_owned(), std::fs::read(file).unwrap())
+    }).collect();
+    assert_eq!(records.len(),2);
+    let size = records.iter().map(|r|r.1.len()).max().unwrap();
+    assert!(size * 10 < legacy.len());
+    println!("100 favorites: legacy snapshot {} bytes, largest episode checkpoint {} bytes",legacy.len(),size);
+    drop(library);
+    let reopened = Library::open(path.clone()).unwrap();
+    assert_eq!(reopened.operation("get",&args).unwrap()["lastProgress"]["positionSec"],8);
+    args["episodeId"]=json!("2");
+    assert_eq!(reopened.operation("progress.get",&args).unwrap()["positionSec"],17);
+    reopened.operation("history.clear",&json!({})).unwrap();
+    drop(reopened);
+    // Simulate a process dying after committing the clear and before directory cleanup.
+    std::fs::create_dir_all(&directory).unwrap();
+    for (name, bytes) in records {std::fs::write(directory.join(name),bytes).unwrap();}
+    let reopened = Library::open(path).unwrap();
+    assert!(reopened.operation("progress.get",&args).unwrap().is_null());
+    assert_eq!(reopened.operation("get",&args).unwrap()["favorite"],true);
+}

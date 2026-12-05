@@ -39,6 +39,13 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
         <div className="px-2 mt-1"><div className="flex items-center gap-2"><span className="w-9 h-9 rounded-(--r-sm) bg-pc text-on-pc flex items-center justify-center"><ISettings size={20}/></span><h1 className="text-[24px] font-bold tracking-wide text-on">設定</h1></div><p className="text-[11px] text-mut mt-1">外觀 · 播放 · 插件 · 本地資料</p></div>
       </div>
     </div>
+    <nav className="hg-settings-links" aria-label="設定分類">
+      {([["播放","播放"],["片源","片源"],["網絡與私隱","網絡"],["更新","HGhub 程式更新"]] as const).map(([label,title]) =>
+        <button key={title} onClick={e => {
+          const section = e.currentTarget.closest(".legacy-settings")?.querySelector<HTMLElement>(`[data-section="${title}"]`);
+          section?.focus({preventScroll:true}); section?.scrollIntoView({block:"start"});
+        }}>{label}</button>)}
+    </nav>
     <div className="flex-1 min-h-0 scroll-y px-4 pt-1 pb-10"><div className="refined-settings-grid"><Notice error={error||app.error}/><div className="refined-settings-column">
       <Section title="外觀"><Setting icon={app.theme==="dark"?<IMoon size={16}/>:<ISun size={16}/>} title="深色外觀" description="切換應用的深色與淺色外觀"><Toggle label="深色外觀" on={app.theme==="dark"} onChange={on=>app.setTheme(on?"dark":"light")}/></Setting>
         <Setting icon={<IGrid size={16}/>} title="介面字體"><select className="settings-select" aria-label="介面字體" value={host.prefs.largeText ? "large" : "standard"} onChange={e=>host.setPrefs({largeText:e.target.value === "large"})}><option value="standard">標準</option><option value="large">大字</option></select></Setting>
@@ -47,19 +54,13 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
       </Section>
       <Section title="播放">
         <Setting icon={<IPlayF size={16}/>} title="首頁自動播放"><Toggle label="首頁自動播放" on={host.prefs.homeAutoPlay} onChange={homeAutoPlay=>host.setPrefs({homeAutoPlay})}/></Setting>
-        <button className="w-full text-left" onClick={()=>setPicker(true)} aria-haspopup="dialog"><Setting icon={<IGrid size={16}/>} title="首頁播放片源" description={host.prefs.homeMode==="all"?`全部片源 · ${available.length} 個`:host.prefs.homeMode==="single"?selected[0]?.meta.name||"尚未選擇片源":`已選擇 ${selected.length} 個片源`}><IChevR size={15}/></Setting></button>
+
         <Setting icon={<IVolMute size={16}/>} title="啓動時靜音" description="每次啓動預設靜音，下次啓動生效"><Toggle label="啓動時靜音" on={app.muteOnStartup} onChange={app.setMuteOnStartup}/></Setting>
         <Setting icon={<IPlayF size={16}/>} title="自動播放下一條" description="播完後繼續下一集或下一部作品"><Toggle label="自動播放下一條" on={host.prefs.autoNext} onChange={autoNext=>host.setPrefs({autoNext})}/></Setting>
         <Setting icon={<IRefresh size={16}/>} title="播放失敗後嘗試其他播放流" description="嘗試當前來源可用的其他播放流"><Toggle label="播放失敗後嘗試其他播放流" on={host.prefs.playbackFallback} onChange={playbackFallback=>host.setPrefs({playbackFallback})}/></Setting>
       </Section>
-      <Section title="觀看進度私隱">
-        <p className="px-3.5 py-3 text-xs text-mut">預設只在本機記住播放位置。開啟後，所選片源可收到影片、集數及播放位置。</p>
-        {host.plugins.filter(p=>p.methods.includes("progress.report")).map(p=><Setting key={p.meta.id} icon={<ILockF size={16}/>} title={p.meta.name} description={p.meta.id}><Toggle label={`向 ${p.meta.name} 回報觀看進度`} on={host.prefs.progressSourceIds.includes(p.meta.id)} onChange={allow=>host.setPrefs({progressSourceIds:allow ? [...new Set([...host.prefs.progressSourceIds,p.meta.id])] : host.prefs.progressSourceIds.filter(id=>id!==p.meta.id)})}/></Setting>)}
-        {!host.plugins.some(p=>p.methods.includes("progress.report")) && <p className="px-3.5 py-3 text-xs text-mut">目前沒有支援進度回報的片源。</p>}
-      </Section>
-      <Section title="插件與內容">
-        <Setting icon={<IRefresh size={16}/>} title="啓動時自動檢查插件更新" description="同一地址的自動檢查至少間隔 24 小時"><Toggle label="啓動時自動檢查插件更新" on={host.updates.policy.checkOnStartup} disabled={clearing} onChange={checkOnStartup=>void updatePolicy({checkOnStartup})}/></Setting>
-        <Setting icon={<IGrid size={16}/>} title="自動安裝插件更新" description="在當前播放結束後安裝更高版本"><Toggle label="自動安裝插件更新" on={host.updates.policy.autoInstall} disabled={clearing} onChange={autoInstall=>void updatePolicy({autoInstall})}/></Setting>
+      <Section title="片源">
+        <button className="w-full text-left" onClick={()=>setPicker(true)} aria-haspopup="dialog"><Setting icon={<IGrid size={16}/>} title="首頁播放片源" description={host.prefs.homeMode==="all"?`全部片源 · ${available.length} 個`:host.prefs.homeMode==="single"?selected[0]?.meta.name||"尚未選擇片源":`已選擇 ${selected.length} 個片源`}><IChevR size={15}/></Setting></button>
         <Setting icon={<ILockF size={16}/>} title="顯示成人內容" description="控制來源中的成人內容展示"><Toggle label="顯示成人內容" on={host.prefs.mature} onChange={mature=>host.setPrefs({mature})}/></Setting>
       </Section>
       </div><div className="refined-settings-column"><Section title="本地資料"><Setting icon={<IHeart size={16}/>} title="我的片庫" description={`${host.library.filter(e=>e.favorite).length} 部收藏 · ${host.library.filter(e=>e.lastProgress).length} 條觀看記錄`}/>
@@ -69,7 +70,16 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
         </div></details>
       </Section>
       <Section title="網絡"><DomainProtection/><ProxySettings/><Setting icon={<ILockF size={16}/>} title="嚴格安全模式" description="用於插件與媒體請求。自建服務需要訪問局域網時可關閉。"><Toggle label="嚴格安全模式" on={app.strictSecurity} disabled={!app.strictSecurityReady||app.securityPending} onChange={on=>void app.setStrictSecurity(on).catch(e=>setError(pluginError(e)))}/></Setting></Section>
-      <Section title="關於"><Setting icon={<IInfo size={16}/>} title={`HGhub ${APP_VERSION}`} description="由用戶自行導入內容源與解析器的插件影片播放器"/><AppUpdateSetting/></Section>
+      <Section title="觀看進度私隱">
+        <p className="px-3.5 py-3 text-xs text-mut">預設只在本機記住播放位置。開啟後，所選片源可收到影片、集數及播放位置。</p>
+        {host.plugins.filter(p=>p.methods.includes("progress.report")).map(p=><Setting key={p.meta.id} icon={<ILockF size={16}/>} title={p.meta.name} description={p.meta.id}><Toggle label={`向 ${p.meta.name} 回報觀看進度`} on={host.prefs.progressSourceIds.includes(p.meta.id)} onChange={allow=>host.setPrefs({progressSourceIds:allow ? [...new Set([...host.prefs.progressSourceIds,p.meta.id])] : host.prefs.progressSourceIds.filter(id=>id!==p.meta.id)})}/></Setting>)}
+        {!host.plugins.some(p=>p.methods.includes("progress.report")) && <p className="px-3.5 py-3 text-xs text-mut">目前沒有支援進度回報的片源。</p>}
+      </Section>
+      <Section title="HGhub 程式更新"><Setting icon={<IInfo size={16}/>} title={`HGhub ${APP_VERSION}`} description="由用戶自行導入內容源與解析器的插件影片播放器"/><AppUpdateSetting/></Section>
+      <Section title="插件更新">
+        <Setting icon={<IRefresh size={16}/>} title="啓動時自動檢查插件更新" description="同一地址的自動檢查至少間隔 24 小時"><Toggle label="啓動時自動檢查插件更新" on={host.updates.policy.checkOnStartup} disabled={clearing} onChange={checkOnStartup=>void updatePolicy({checkOnStartup})}/></Setting>
+        <Setting icon={<IGrid size={16}/>} title="自動安裝插件更新" description="在當前播放結束後安裝更高版本"><Toggle label="自動安裝插件更新" on={host.updates.policy.autoInstall} disabled={clearing} onChange={autoInstall=>void updatePolicy({autoInstall})}/></Setting>
+      </Section>
     </div></div></div>
     {picker&&<SourcePicker plugins={available} close={()=>setPicker(false)} manage={()=>app.push({kind:"plugins"})}/>}
   </div>;
@@ -139,5 +149,5 @@ function AppUpdateSetting() {
 }
 
 // Reused Settings row/section structure from 5f88442.
-function Section({title,children}:{title:string;children:ReactNode}) {return <div className="refined-settings-group"><h2 className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">{title}</h2><section className="rounded-(--r-md) bg-s2 divide-y divide-s3">{children}</section></div>;}
+function Section({title,children}:{title:string;children:ReactNode}) {return <div className="refined-settings-group" data-section={title} tabIndex={-1}><h2 className="text-[10.5px] font-semibold text-dim tracking-wide px-1 mt-4 mb-1.5">{title}</h2><section className="rounded-(--r-md) bg-s2 divide-y divide-s3">{children}</section></div>;}
 function Setting({icon,title,description,children}:{icon:ReactNode;title:string;description?:ReactNode;children?:ReactNode}) {return <div className="flex items-center gap-3 px-3.5 py-3"><span className="shrink-0 w-8 h-8 rounded-full bg-s3 flex items-center justify-center text-primary">{icon}</span><div className="flex-1 min-w-0"><div className="text-[12.5px] text-on">{title}</div>{description&&<div className="text-[10.5px] text-mut">{description}</div>}</div><div className="shrink-0 flex">{children}</div></div>;}
