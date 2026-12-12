@@ -52,8 +52,10 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   await page.getByRole('button',{name:'全選',exact:true}).click();
   await page.getByRole('button',{name:'保存選擇',exact:true}).click();
   await page.screenshot({path:join(output,'preferences-settings.png')});
-  await page.getByRole('button',{name:'首頁自動播放',exact:true}).click();
   calls.length=0;
+  await page.getByRole('button',{name:'首頁自動播放',exact:true}).click();
+  await page.waitForFunction(()=>JSON.parse(localStorage.getItem("hpp.preferences")).homeAutoPlay);
+  assert(!calls.some(c=>c.params?.method==='feed.list'||c.action==='media.prepare'), 'enabling autoplay from settings waits for the visible home page');
   await page.reload();
   await page.locator('.hg-grid .hpp-media-card').first().waitFor();
   assert.equal(await page.locator('video').count(),0);
@@ -92,7 +94,8 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   await consent.click();
   await page.reload();
   await rail.getByRole('button',{name:'首頁',exact:true}).click();
-  await page.getByRole('button',{name:'開始首頁播放',exact:true}).click();
+  await page.getByRole('button',{name:'開始首頁播放',exact:true}).waitFor();
+  await page.keyboard.press('Alt+r');
   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.2);
   await settings();
   assert(reported(), 'opted-in source receives playback events');

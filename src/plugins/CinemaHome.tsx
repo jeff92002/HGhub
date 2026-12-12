@@ -62,7 +62,7 @@ export default function CinemaHome({start, choose}: {start?: () => void; choose:
   };
   const browse = <button className="cinema-action" onClick={()=>app.setTab("category")}><IGrid size={18}/>瀏覽分類</button>;
   const shuffle = start ?
-    <button className="cinema-action" aria-label="開始首頁播放" title="開始首頁播放" onClick={start}><ICompass size={19}/>隨機播放</button> :
+    <button className="cinema-action" aria-label="開始首頁播放" aria-keyshortcuts="Alt+R" title="隨機播放 (Alt+R)" onClick={start}><ICompass size={19}/>隨機播放</button> :
     <button className="cinema-action" onClick={choose}>選擇片源</button>;
   return <div className={hero || shelf.length ? "cinema-home" : "cinema-home cinema-welcome"}>
     {loaders}

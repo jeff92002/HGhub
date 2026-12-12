@@ -72,7 +72,7 @@ try {
       await manage("remove", {id:identifier});
     }
   }
-  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, "\nInstalled application launch to first visible local video frame (ms)\n\n"+JSON.stringify(measurements)+"\n");
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, "\nInstalled app launch including manual start (Alt+R) to first visible local video frame (ms)\n\n"+JSON.stringify(measurements)+"\n");
 } finally {
   server.closeAllConnections();
   server.close();

@@ -14,6 +14,7 @@ public class FrameDesktop {
 $bounds = [Windows.Forms.Screen]::PrimaryScreen.Bounds
 $image = [Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
 $graphics = [Drawing.Graphics]::FromImage($image)
+$nextStart = 500
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $app = Start-Process -FilePath $Executable -ArgumentList '--relaxed' -PassThru
 try {
@@ -22,6 +23,12 @@ try {
     if ($app.HasExited) { throw "Installed app exited before showing video" }
     if ($app.MainWindowHandle -ne [IntPtr]::Zero) {
       [void][FrameDesktop]::SetForegroundWindow($app.MainWindowHandle)
+      # New desktop profiles start on the shelf. Use the visible random playback button's
+      # access key once the WebView is ready. The button unmounts when playback starts.
+      if ($clock.ElapsedMilliseconds -ge $nextStart) {
+        [Windows.Forms.SendKeys]::SendWait('%r')
+        $nextStart = $clock.ElapsedMilliseconds + 800
+      }
       $graphics.CopyFromScreen($bounds.Location, [Drawing.Point]::Empty, $bounds.Size)
       $matches = 0
       # The generated clip uses a solid #19334a backdrop. Check many pixels to exclude UI accents.

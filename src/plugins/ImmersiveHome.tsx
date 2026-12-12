@@ -32,6 +32,17 @@ export default function ImmersiveHome(props: { playing: boolean; start: () => vo
   useEffect(() => { if (active) setVisited(true); }, [active]);
   const available = playbackSources(sources);
   const hasSelection = prefs.homeMode === "all" ? available.length > 0 : available.some(p => prefs.homeIds.includes(p.meta.id));
+  useEffect(() => {
+    if (!active || !hasSelection || props.playing || picker) return;
+    const playRandom = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.repeat || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.code !== "KeyR") return;
+      if (document.querySelector("dialog[open]") || (e.target as HTMLElement).closest?.("input,textarea,select,[contenteditable=true],[role=dialog]")) return;
+      e.preventDefault();
+      props.start();
+    };
+    window.addEventListener("keydown", playRandom);
+    return () => window.removeEventListener("keydown", playRandom);
+  }, [active, hasSelection, props.playing, props.start, picker]);
   if (!active && !visited) return null;
   if (!ready) return <div className="cinema-home" role="status">正在載入…</div>;
   if (!sources.length) return <FirstSource/>;
@@ -90,7 +101,8 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
   const chosen = host.prefs.homeMode === "all" ? available : host.prefs.homeIds.flatMap(id => available.find(p => p.meta.id === id) || []).slice(0, host.prefs.homeMode === "single" ? 1 : undefined);
   const signature = chosen.map(p => p.meta.id + p.revision).join("|");
   const [queue, setQueue] = useState<QueueItem[]>([]), [index, setIndex] = useState(0), [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({}), [round, setRound] = useState(0);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const queueStarted = useRef(false);
   const pages = useRef(new Map<string, SourcePage>()), generation = useRef(0), loading = useRef(false), ids = useRef(new Set<string>());
   const [more, setMore] = useState(false);
   const load = async (advance = false) => {
@@ -144,9 +156,16 @@ function HomePlayback({ open, manage, settings, active = true }: { open: OpenMed
   };
   useEffect(() => {
     generation.current++; request.cancelAll(); pages.current.clear(); ids.current.clear(); loading.current = false;
-    setQueue([]); setIndex(0); setErrors({}); setMore(false); void load();
+    queueStarted.current = false;
+    setQueue([]); setIndex(0); setErrors({}); setMore(false);
     return () => { generation.current++; request.cancelAll(); };
-  }, [signature, round]);
+  }, [signature]);
+  useEffect(() => {
+    // Changing autoplay in settings must not start the hidden home queue.
+    if (!active || queueStarted.current) return;
+    queueStarted.current = true;
+    void load();
+  }, [active, signature]);
   const next = () => { if (!active) return; if (index + 1 < queue.length) setIndex(index + 1); else if (more && !busy) void load(true); };
   const previous = () => { if (active) setIndex(Math.max(0, index - 1)); };
   const current = queue[index];
