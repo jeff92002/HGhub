@@ -5,7 +5,7 @@ import { useHost } from "../plugins/HostContext";
 import { APP_VERSION } from "../environment";
 import {
   IPlayF, IPin, IClose, IGrid, IGridF, IHome, IHomeF, IMinus, IMoon, IRestore, ISearch, ISettings, ISidebar, ICpu,
-  ISquare, ISun, IUser, IUserF, Logo,
+  ISquare, ISun, IClapper,
 } from "../icons";
 
 const appWindow = () => getCurrentWindow();
@@ -47,7 +47,10 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
     <header className={`win-titlebar ${nativeFs ? "is-native-fs" : ""}`} data-tauri-drag-region
       onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest("button")) appWindow().toggleMaximize().catch(() => {}); }}>
       <div className="win-wordmark" data-tauri-drag-region>
-        <Logo size={24} />
+        <svg width="26" height="26" viewBox="0 0 30 30" fill="currentColor" aria-hidden="true">
+          <rect width="30" height="30" rx="9" fill="var(--cinema-accent)"/>
+          <path d="M11 7.8a1 1 0 0 0-1.5.86v12.68a1 1 0 0 0 1.5.86l11-6.34a1 1 0 0 0 0-1.72Z" fill="var(--cinema-on-accent)"/>
+        </svg>
         <span>HG<span className="win-wordmark-light">hub</span></span>
       </div>
       <button className="win-caption-tool" aria-label={collapsed ? "展開側欄" : "收起側欄"} onClick={onToggle}>
@@ -74,7 +77,7 @@ export function DesktopTitleBar({ collapsed, onToggle }: { collapsed: boolean; o
   );
 }
 
-export function DesktopRail({ collapsed }: { collapsed: boolean }) {
+export function DesktopRail({ collapsed, playHome, showHome }: { collapsed: boolean; playHome: boolean; showHome: () => void }) {
   const { tab, setTab, push, platform, stack } = useStore();
   const {sources, library} = useHost();
   const latest = library.reduce<typeof library[number] | undefined>((best, entry) => {
@@ -89,7 +92,7 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
   const items: { key: Tab; label: string; Icon: typeof IHome; Filled: typeof IHomeF }[] = [
     { key: "home", label: "首頁", Icon: IHome, Filled: IHomeF },
     { key: "category", label: "分類", Icon: IGrid, Filled: IGridF },
-    { key: "profile", label: "我的片庫", Icon: IUser, Filled: IUserF },
+    { key: "profile", label: "我的片庫", Icon: IClapper, Filled: IClapper },
   ];
   return (
     <nav className={`win-sidebar ${collapsed ? "is-compact" : ""}`} aria-label="主導航">
@@ -97,38 +100,38 @@ export function DesktopRail({ collapsed }: { collapsed: boolean }) {
         <button className={`win-search-launch ${onTab("search") ? "is-selected" : ""}`}
           onClick={() => setTab("search")} aria-label="搜尋">
           <ISearch size={19} strokeWidth={1.7} />
-          <span className="win-nav-copy">搜尋你感興趣的</span>
+          <span className="win-nav-copy">搜尋影片</span>
           <kbd className="win-nav-key">/</kbd>
         </button>
         <div className="win-nav-items">
           {items.map(({ key, label, Icon, Filled }) => (
             <button key={key} aria-label={label} title={label} aria-current={onTab(key) ? "page" : undefined}
               className={`win-nav-item ${onTab(key) ? "is-selected" : ""}`}
-              onClick={() => setTab(key)}>
+              onClick={() => { if (key === "home" && tab === "home") showHome(); setTab(key); }}>
               <span className="win-nav-symbol">{onTab(key) ? <Filled size={21} /> : <Icon size={21} strokeWidth={1.7} />}</span>
               <span className="win-nav-copy">{label}</span>
             </button>
           ))}
-          {latest?.lastProgress?.playlistId && <button className="win-nav-item" title={latest.item.title} aria-label={`繼續觀看 · ${latest.item.title}`}
+          {(tab !== "home" || playHome || railPage) && latest?.lastProgress?.playlistId && <button className="win-nav-item win-nav-resume" title={latest.item.title} aria-label={`繼續觀看 · ${latest.item.title}`}
             onClick={() => { const p = latest.lastProgress!; push({kind:"media",pluginId:latest.pluginId,mediaId:latest.mediaId,
               start:{playlistId:p.playlistId!,episodeId:p.episodeId,positionSec:p.positionSec}}); }}>
             <span className="win-nav-symbol"><IPlayF size={19}/></span>
-            <span className="win-nav-copy"><strong>繼續觀看{latest.lastProgress.episodeLabel && " · "+latest.lastProgress.episodeLabel}</strong><small className="block truncate">{latest.item.title}</small></span>
+            <span className="win-nav-copy"><strong>續播{latest.lastProgress.episodeLabel && " · "+latest.lastProgress.episodeLabel}</strong><small className="block truncate">{latest.item.title}</small></span>
           </button>}
-          <button className={`win-nav-item ${railPage === "plugins" ? "is-selected" : ""}`}
+        </div>
+        <div className="win-sidebar-bottom">
+          <button title="插件中心" className={`win-nav-item ${railPage === "plugins" ? "is-selected" : ""}`}
             aria-current={railPage === "plugins" ? "page" : undefined}
             onClick={() => { if (railPage !== "plugins") push({ kind: "plugins" }); }}>
             <span className="win-nav-symbol"><ICpu size={21} strokeWidth={1.7} /></span>
             <span className="win-nav-copy">插件中心</span>
           </button>
-          <button className={`win-nav-item ${railPage === "settings" ? "is-selected" : ""}`}
+          <button title="設定" className={`win-nav-item ${railPage === "settings" ? "is-selected" : ""}`}
             aria-current={railPage === "settings" ? "page" : undefined}
             onClick={() => { if (railPage !== "settings") push({ kind: "settings" }); }}>
             <span className="win-nav-symbol"><ISettings size={21} strokeWidth={1.7} /></span>
             <span className="win-nav-copy">設定</span>
           </button>
-        </div>
-        <div className="win-sidebar-bottom">
           <span className="win-sidebar-version">HGhub for {platform === "macos" ? "macOS" : platform === "linux" ? "Linux" : "Windows"} {APP_VERSION}</span>
         </div>
       </div>

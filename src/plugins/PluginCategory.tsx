@@ -1,7 +1,7 @@
 import CoverImage from './CoverImage';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { useStore } from "../store";
-import { ISearch, IPlayF, IChevR, IChevronDown, IClapper, ICheck } from "../icons";
+import { ISearch, IPlayF, IChevR, IChevronDown, IClapper, ICheck, IList } from "../icons";
 import { isMobile } from "../environment";
 import { EmptySources, FilterControls, Notice, type OpenMedia } from "./BrowsePages";
 import { useHost } from "./HostContext";
@@ -49,7 +49,7 @@ function ScrollableCategoryRow({ label, className, children }: {
 }) {
   const drag = useRef<{ id: number; x: number; left: number } | null>(null);
   const dragged = useRef(false);
-  return <nav aria-label={label} className={className}
+  return <nav aria-label={label} className={className} title="滾動滑鼠滾輪或左右拖動，瀏覽更多分類"
     onPointerDown={event => {
       dragged.current = false;
       const row = event.currentTarget;
@@ -85,8 +85,10 @@ function CategoryDirectory({ labels, selected, select }: {
     if (!button || !toolbar) return;
     const row = button.parentElement!;
     const measure = () => {
-      const left = row.scrollLeft > 1;
-      const right = row.scrollWidth - row.clientWidth - row.scrollLeft > 1;
+      // Measure against the full bar so the arrows never create their own overflow.
+      const overflow = row.scrollWidth > toolbar.clientWidth + 1;
+      const left = overflow && row.scrollLeft > 1;
+      const right = overflow && row.scrollWidth - row.clientWidth - row.scrollLeft > 1;
       setEdges(old => old.left === left && old.right === right ? old : {left,right});
     };
     const reveal = () => {
@@ -120,14 +122,14 @@ function CategoryDirectory({ labels, selected, select }: {
     if (row) row.scrollLeft += direction * Math.max(1, Math.round(row.clientWidth * 0.8));
   };
   const items = [["", labels.has("全部") ? "全部概覽" : "全部"], ...labels];
+  const overflowing = edges.left || edges.right;
   return <div className="hg-directory-bar" ref={bar}>
-    <button className="hg-directory-arrow hg-directory-left" aria-label="向左捲動分類" disabled={!edges.left} onClick={() => move(-1)}><IChevR size={18}/></button>
+    {overflowing && <button className="hg-directory-arrow hg-directory-left" aria-label="向左捲動分類" disabled={!edges.left} onClick={() => move(-1)}><IChevR size={18}/></button>}
     <ScrollableCategoryRow className="hg-directory" label="分類目錄">
       {items.map(([key,label]) => <button key={key} ref={selected === key ? active : undefined}
         aria-pressed={selected === key} onClick={() => select(key)}>{label}</button>)}
     </ScrollableCategoryRow>
-    <button className="hg-directory-arrow hg-directory-right" aria-label="向右捲動分類" disabled={!edges.right} onClick={() => move(1)}><IChevR size={18}/></button>
-    {(edges.left || edges.right) && <p className="hg-directory-hint">滾動滑鼠滾輪，或按箭嘴左右瀏覽分類。</p>}
+    {overflowing && <button className="hg-directory-arrow hg-directory-right" aria-label="向右捲動分類" disabled={!edges.right} onClick={() => move(1)}><IChevR size={18}/></button>}
   </div>;
 }
 
@@ -202,7 +204,10 @@ function CategoryQuery({ branch, node, preview, publish }: { branch: Branch; nod
   }, [items, urls, list.page, list.busy, list.error, key, publish, plugin]);
   return <>
     {(!!options.filters?.length || !!options.sorts?.length) && <section className="hg-options" aria-label={plugin.meta.name+"篩選與排序"}>
-      <h3>{plugin.meta.name} · 篩選與排序</h3>
+      <div className="hg-options-head">
+        <h3>{plugin.meta.name}</h3>
+        {(sort || Object.values(values).some(ids => ids.length)) && <button onClick={() => { setValues({}); setSort(""); }}>重設篩選與排序</button>}
+      </div>
       {!!options.filters?.length && <FilterControls filters={options.filters} values={values} change={setValues}/>}
       {!!options.sorts?.length && <fieldset className="hg-choice-row"><legend>排序</legend>
         <button aria-pressed={!sort} onClick={() => setSort("")}>預設</button>
@@ -270,11 +275,9 @@ function CatalogDetails({card, label, open}: {card: Card; label: string; open: O
   const picture = backdrop || cover;
   const duration = media.durationSec ? Math.ceil(media.durationSec / 60) + " 分鐘" : undefined;
   return <aside className="hg-film-detail" aria-label="所選影片詳情">
-    <div className="hg-catalog-cover">{picture ? <CoverImage key={picture} src={picture} alt="" onLoad={({currentTarget: img}) => {
-      img.classList.toggle("hg-wide-backdrop", img.naturalWidth / img.naturalHeight > 16 / 9);
-    }}/> : <span>{media.title.slice(0,2)}</span>}</div>
+    <div className="hg-catalog-cover">{picture ? <CoverImage key={picture} src={picture} alt=""/> : <span>{media.title.slice(0,2)}</span>}</div>
     <div className="hg-catalog-body"><h2>{media.title}</h2><p className="hg-meta">{[media.tags?.[0] || label, media.year, duration].filter(Boolean).join(" · ")}</p>
-      <button className="hg-open-film" onClick={() => open(plugin.meta.id,item.id)}><IPlayF size={16}/>查看分集與播放</button>
+      <button className="hg-open-film" aria-haspopup="dialog" onClick={() => open(plugin.meta.id,item.id)}><IPlayF size={19}/>查看分集與播放</button>
       {media.description && <p className="hg-synopsis">{media.description}</p>}
       <dl><dt>片源</dt><dd>{plugin.meta.name}</dd>{!!media.episodeCount && <><dt>集數</dt><dd>{media.episodeCount} 集</dd></>}</dl>
     </div>
@@ -285,6 +288,7 @@ function CategoryGroup({ label, branches, preview, select, open, lanes, publish,
   label: string; branches: Branch[]; preview: boolean; select: () => void; open: OpenMedia;
   lanes: Map<string,Lane>; publish: Publish; cards: Card[]; grid: boolean; focused?: Card; pick: (card: Card) => void;
 }) {
+  const filmId = useId();
   const section = useRef<HTMLElement>(null), [visible, setVisible] = useState(!preview);
   useEffect(() => {
     if (visible || !section.current) return;
@@ -309,7 +313,7 @@ function CategoryGroup({ label, branches, preview, select, open, lanes, publish,
     };
   }
   return <section className="hg-group" ref={section} aria-label={label}>
-    <header><div className="hg-result-heading"><h2>{label}</h2>{cards.length > 0 && <span>顯示 {cards.length} 部</span>}</div>{preview && <button onClick={select} aria-label={"查看全部 · "+label}>查看全部 ›</button>}</header>
+    <header><div className="hg-result-heading"><h2>{label}</h2>{cards.length > 0 && <span>顯示 {cards.length} 部</span>}</div>{preview && <button onClick={select} aria-label={"查看全部 · "+label}>查看全部<IChevR size={15}/></button>}</header>
     {visible && branches.map(branch => <CategoryListing key={branch.key} branch={branch} preview={preview} publish={publish}/>)}
     {grid ? <div className="hpp-cards hg-grid">{cards.map(card =>
       <div className="hg-grid-item" key={cardKey(card)}><button className="hpp-media-card" {...filmButton(card)}>
@@ -317,11 +321,15 @@ function CategoryGroup({ label, branches, preview, select, open, lanes, publish,
         <strong>{card.item.title}</strong><p>{card.plugin.meta.name}</p>
       </button>{card === focused && <button className="hg-grid-play" aria-label={"選集播放 · "+card.item.title} onClick={() => open(card.plugin.meta.id, card.item.id)}><IPlayF size={14}/>選集</button>}</div>)}</div> : cards.length > 0 && <div className="hg-film-list">
       <div className="hg-film-columns" aria-hidden="true"><span>片名</span><span>片源</span><span>年份</span></div>
-      {cards.map(card => <button key={cardKey(card)} className="hg-film-row" {...filmButton(card)}>
-        <span className="hg-film-name"><span className="hg-thumb">{card.cover ? <CoverImage src={card.cover} alt="" loading="lazy"/> : card.item.title.slice(0,2)}</span>
-          <span><strong>{card.item.title}</strong><small>{[card.item.badge || card.item.tags?.[0] || label, card.item.durationSec ? Math.ceil(card.item.durationSec/60) + " 分鐘" : undefined].filter(Boolean).join(" · ")}</small></span>
-        </span><span className="hg-film-source">{card.plugin.meta.name}</span><span className="hg-film-year">{card.item.year || "—"}</span>
-      </button>)}
+      {cards.map((card,index) => <div key={cardKey(card)} className="hg-film-entry">
+        <button id={filmId+index} className="hg-film-row" {...filmButton(card)}>
+          <span className="hg-film-name"><span className="hg-thumb">{card.cover ? <CoverImage src={card.cover} alt="" loading="lazy"/> : card.item.title.slice(0,2)}</span>
+            <span><strong>{card.item.title}</strong><small>{[card.item.badge || card.item.tags?.[0] || label, card.item.durationSec ? Math.ceil(card.item.durationSec/60) + " 分鐘" : undefined].filter(Boolean).join(" · ")}</small></span>
+          </span><span className="hg-film-source">{card.plugin.meta.name}</span><span className="hg-film-year">{card.item.year || "—"}</span>
+        </button>
+        <button className="hg-row-episodes" aria-label="選集與播放" aria-describedby={filmId+index} aria-haspopup="dialog"
+          onClick={() => { pick(card); open(card.plugin.meta.id, card.item.id); }}><IList size={16}/>選集</button>
+      </div>)}
     </div>}
     {!visible && <div className="hg-placeholder" aria-hidden="true"/>}
     {busy && visible && <p role="status">正在載入…</p>}
@@ -370,20 +378,22 @@ export default function PluginCategory({open,manage,openContent}: {open:OpenMedi
   const currentGroup = chosenCard ? pickedGroup : sections.find(group => group.cards.length);
   const focused = chosenCard || currentGroup?.cards[0];
   return <div className={"hpp-page hpp-category-page refined-page hg-catalog"+(isMobile?" refined-mobile":"")}>
-    <header className="hg-catalog-head"><h1>分類</h1><div className="hg-catalog-tools">
-      <button onClick={() => app.setTab("search")}><ISearch size={16}/>搜尋</button></div></header>
     <div className="hpp-scroll"><div className="hpp-content">
+      <header className="hg-catalog-head">
+        <h1>分類</h1>
+        <ContentNavigation sources={chosen} hasFilms={!!catalogs.length} open={openContent}/>
+        <button onClick={() => app.setTab("search")}><ISearch size={17}/>搜尋</button>
+      </header>
       {!available.length ? <EmptySources manage={manage}/> : !chosen.length && <p>請選擇要顯示的片源。</p>}
       {catalogs.map(p => <CategoryTree key={pluginKey(p)} plugin={p} publish={publishTree}/>)}
       {catalogs.length > 0 && !labels.size && catalogs.every(p => trees.has(pluginKey(p))) && <p>片源暫未提供分類。</p>}
       {catalogs.some(p => !trees.has(pluginKey(p))) && !labels.size && <span className="sr-only">正在讀取分類目錄</span>}
-      <ContentNavigation sources={chosen} hasFilms={!!catalogs.length} open={openContent}/>
       {!!available.length && <nav className="hg-sources" aria-label="分類片源"><h2>片源</h2><div className="hg-source-buttons">
         <button aria-pressed={allSources} onClick={() => setPrefs({excludedCategoryIds:prefs.excludedCategoryIds.filter(id => !available.some(p => p.meta.id === id))})}>全部片源</button>
         {available.map(p => <button key={p.meta.id} aria-pressed={!prefs.excludedCategoryIds.includes(p.meta.id)} onClick={() => toggle(p.meta.id)}>
           <span className="hg-source-check" aria-hidden="true">{!prefs.excludedCategoryIds.includes(p.meta.id) && <ICheck size={12}/>}</span>{p.meta.name}</button>)}
       </div></nav>}
-      {labels.size > 1 && <><h2 className="hg-directory-title">影片分類</h2><CategoryDirectory labels={labels} selected={selected} select={select}/></>}
+      {labels.size > 1 && <CategoryDirectory labels={labels} selected={selected} select={select}/>}
       <div className={"hg-category-layout" + (!grid && focused ? " hg-workbench" : "")}>
         <div className="hg-results">{sections.map(({name,branches,cards}) =>
           <CategoryGroup key={JSON.stringify([name,!!selected])} label={labels.get(name)!} branches={branches}

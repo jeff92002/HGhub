@@ -24,7 +24,7 @@ export default function MediaDetailSheet({ item, poster, source, favorite, onFav
     <div className="hg-detail-frame">
       <div className="hg-sheet-handle"/>
       <header className="hg-detail-heading"><h2 id="hg-detail-title">作品詳情</h2><div>
-        <button aria-label={favorite ? "取消本地收藏" : "本地收藏"} aria-pressed={favorite} onClick={onFavorite} disabled={!item}>{favorite ? <IStarF size={23}/> : <IStar size={23}/>}</button>
+        <button aria-label={favorite ? "取消本地收藏" : "本地收藏"} aria-pressed={favorite} onClick={onFavorite} disabled={!item}>{favorite ? <IStarF size={18}/> : <IStar size={18}/>}{favorite ? "已收藏" : "收藏"}</button>
         <button aria-label="關閉詳情" onClick={onClose} autoFocus><IClose size={22}/></button>
       </div></header>
       <div className="hg-detail-scroll">

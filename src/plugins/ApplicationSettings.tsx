@@ -53,7 +53,7 @@ export default function ApplicationSettings({ onBack }: { onBack: () => void }) 
         <Setting icon={<IGrid size={16}/>} title="啓動後打開"><select className="settings-select" aria-label="啓動後打開" value={app.startPage} onChange={e=>app.setStartPage(e.target.value as Tab)}><option value="home">首頁</option><option value="search">搜尋</option><option value="category">分類</option><option value="profile">我的</option></select></Setting>
       </Section>
       <Section title="播放">
-        <Setting icon={<IPlayF size={16}/>} title="首頁自動播放"><Toggle label="首頁自動播放" on={host.prefs.homeAutoPlay} onChange={homeAutoPlay=>host.setPrefs({homeAutoPlay})}/></Setting>
+        <Setting icon={<IPlayF size={16}/>} title="首頁自動播放" description="關閉後，首頁會顯示最近觀看及收藏"><Toggle label="首頁自動播放" on={host.prefs.homeAutoPlay} onChange={homeAutoPlay=>host.setPrefs({homeAutoPlay})}/></Setting>
 
         <Setting icon={<IVolMute size={16}/>} title="啓動時靜音" description="每次啓動預設靜音，下次啓動生效"><Toggle label="啓動時靜音" on={app.muteOnStartup} onChange={app.setMuteOnStartup}/></Setting>
         <Setting icon={<IPlayF size={16}/>} title="自動播放下一條" description="播完後繼續下一集或下一部作品"><Toggle label="自動播放下一條" on={host.prefs.autoNext} onChange={autoNext=>host.setPrefs({autoNext})}/></Setting>

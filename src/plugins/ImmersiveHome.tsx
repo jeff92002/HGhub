@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { IChevronDown, IChevronUp, IClose, IGrid, IRefresh, Logo } from "../icons";
+import CinemaHome from "./CinemaHome";
+import { IPlayF, IPlus, IChevronDown, IChevronUp, IClose, IGrid, IRefresh, Logo } from "../icons";
 import { useHost } from "./HostContext";
 import { pluginError, type InstalledPlugin } from "./client";
 import type { Category, MediaItem, Page, Section } from "./protocol";
@@ -22,18 +23,25 @@ const shuffle = <T,>(items: T[]) => {
 
 export const playbackSources = (sources: InstalledPlugin[]) => sources.filter(p => p.methods.includes("media.resolvePlayback") && ["feed.list", "home.getSections", "catalog.list"].some(m => p.methods.includes(m)));
 
-export default function ImmersiveHome(props: { open: OpenMedia; manage: () => void; settings: () => void; active?: boolean }) {
+export default function ImmersiveHome(props: { playing: boolean; start: () => void; open: OpenMedia; manage: () => void; settings: () => void; active?: boolean }) {
   const { prefs, sources, ready } = useHost();
-  const [started, setStarted] = useState(false);
+  const app = useStore();
   const active = props.active !== false;
+  const [picker, setPicker] = useState(false);
   const [visited, setVisited] = useState(active);
   useEffect(() => { if (active) setVisited(true); }, [active]);
-  useEffect(() => { setStarted(false); }, [prefs.homeAutoPlay]);
   const available = playbackSources(sources);
   const hasSelection = prefs.homeMode === "all" ? available.length > 0 : available.some(p => prefs.homeIds.includes(p.meta.id));
   if (!active && !visited) return null;
-  if (ready && !sources.length) return <FirstSource/>;
-  if (!prefs.homeAutoPlay && !started) return <div className="legacy-home bg-black flex flex-col items-center justify-center gap-4 text-white/60 text-xs"><Logo size={42}/>{!ready ? <p>正在載入…</p> : <>{hasSelection && <button className="rounded-full px-5 py-2 bg-white/10" onClick={() => setStarted(true)}>開始首頁播放</button>}<button onClick={available.length ? props.settings : props.manage}>{available.length ? "選擇片源" : "添加片源"}</button></>}</div>;
+  if (!ready) return <div className="cinema-home" role="status">正在載入…</div>;
+  if (!sources.length) return <FirstSource/>;
+  if (!props.playing || !hasSelection) {
+    if (!active && (app.tab !== "home" || app.watching || app.stack[0]?.kind !== "media")) return null;
+    return <>
+      <CinemaHome start={hasSelection ? props.start : undefined} choose={available.length ? ()=>setPicker(true) : props.manage}/>
+      {picker && <SourcePicker plugins={available} close={()=>setPicker(false)} manage={props.manage}/>}
+    </>;
+  }
   return <HomePlayback {...props}/>;
 }
 
@@ -59,11 +67,20 @@ function FirstSource() {
     } catch (e) { setError(pluginError(e)); }
     finally { setBusy(false); }
   };
-  return <div className="legacy-home flex flex-col items-center justify-center gap-4">
-    <Logo size={42}/><h2>選擇第一個片源</h2>
-    {source && (!installed || installed.origin?.kind === "builtin" && !installed.enabled) && <button className="rounded-lg bg-primary text-on-pc px-5 py-2" disabled={busy} onClick={() => void enable()}>{busy ? "正在啟用…" : "啟用內置紅果"}</button>}
-    <button className="rounded-lg bg-s2 text-on px-5 py-2" onClick={() => app.push({kind:"plugins",initialTab:"import"})}>匯入其他片源</button>
-    <Notice error={error}/>
+  return <div className="cinema-home cinema-welcome">
+    <section className="cinema-feature">
+      <div className="cinema-feature-content">
+        <div className="cinema-kicker">歡迎使用 HGhub</div>
+        <h1>選擇第一個片源</h1>
+        <p className="cinema-synopsis">片源提供影片目錄。你可以隨時在插件中心新增或停用片源。</p>
+        <div className="cinema-actions">
+          {source && (!installed || installed.origin?.kind === "builtin" && !installed.enabled) &&
+            <button className="cinema-action primary" disabled={busy} onClick={() => void enable()}><IPlayF size={18}/>{busy ? "正在啟用…" : "啟用內置紅果"}</button>}
+          <button className="cinema-action" disabled={busy} onClick={() => app.push({kind:"plugins",initialTab:"import"})}><IPlus size={18}/>匯入其他片源</button>
+        </div>
+        <Notice error={error || host.error}/>
+      </div>
+    </section>
   </div>;
 }
 

@@ -139,12 +139,20 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
   useEffect(() => {
     if (!needsDetail) return;
     let live = true;
-    void metadataRequest.read<MediaDetail>(plugin, 'media.getDetail', { id: mediaId }, detailRound > 0).then(d => {
+    void metadataRequest.read<MediaDetail>(plugin, 'media.getDetail', { id: mediaId }, detailRound > 0).then(result => {
       if (!live) return;
+      // Detail responses may omit the artwork already saved for this source and title.
+      const prior = entry?.item;
+      const d = prior && prior.id === result.id
+        ? { ...result, cover: result.cover ?? prior.cover, backdrop: result.backdrop ?? prior.backdrop }
+        : result;
       setDetail(d);
       const liveList = d.playlists.find(p => p.episodes.some(ep => ep.id === current.current?.ep.id));
       const chosenList = liveList || d.playlists.find(p => p.id === entry?.lastProgress?.playlistId) || d.playlists[0];
       setPlaylist(chosenList?.id || "");
+      const last = current.current?.ep.id || entry?.lastProgress?.episodeId;
+      const index = chosenList?.episodes.findIndex(ep => ep.id === last) ?? -1;
+      setEpisodePage(index > 0 ? Math.floor(index / 50) : 0);
       if (liveList && current.current) {
         const liveEpisode = liveList.episodes.find(ep => ep.id === current.current!.ep.id)!;
         current.current = { ...current.current, ep: liveEpisode, playlistId: liveList.id }; setEpisode(liveEpisode);
@@ -401,7 +409,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
       else { autoStarted.current = false; }
     }
   };
-  const highlighted = episode?.id || resume?.episodeId;
+  const highlighted = episode?.id || (resume?.playlistId === playlist ? resume?.episodeId : undefined);
   const pagedEpisodes = currentList?.episodes.slice(episodePage * 50, (episodePage + 1) * 50) || [];
   const episodesPanel = <div className="hg-episode-picker"><div className="hg-section-title"><h3>選集</h3><span>{detail?.episodeCount ? `共 ${detail.episodeCount} 集` : `${currentList?.episodes.length || 0} 集`}</span></div>
     {(detail?.playlists.length || 0) > 1 && <div className="hpp-playlists" aria-label="播放列表">{detail?.playlists.map(p=><button key={p.id} aria-pressed={p.id===playlist} className={p.id===playlist?"selected":""} disabled={busy} onClick={()=>chooseList(p.id)}>{p.label||p.id}</button>)}</div>}
@@ -444,7 +452,7 @@ export default function PluginMediaDetail({ plugin, mediaId, onBack, manage, act
     {detailOpen && active && <MediaDetailSheet item={detail || entryItem || null} poster={poster} source={plugin.meta.name}
       favorite={!!entry?.favorite} onFavorite={favoriteAction} onClose={()=>{setDetailOpen(false);if(!homePreview&&!fullPlayback)onBack?.();}}
       onPlay={beginPlayback} busy={busy || !canPlay || !detail || (!media && !currentList?.episodes.some(ep=>!ep.locked) && !currentList?.next)}
-      playLabel={busy ? "正在準備…" : episode ? `繼續${episode.label || `第 ${episode.index} 集`}` : resume ? "繼續觀看" : "立即播放"}
+      playLabel={busy ? "正在準備…" : episode ? `繼續${episode.label || `第 ${episode.index} 集`}` : resume?.playlistId === playlist && resume?.episodeLabel ? `續播 · ${resume.episodeLabel}` : resume ? "繼續觀看" : "立即播放"}
       error={error} onRetry={()=>{setError("");setDetailRound(v=>v+1);}}>
       {episodesPanel}
       {detail && <div className="hg-detail-secondary"><button aria-pressed={!!entry?.tracking} onClick={()=>void host.put(plugin.meta.id,detail,{tracking:!entry?.tracking}).catch(e=>setError(pluginError(e)))}>{entry?.tracking ? "已追更" : "追更這部作品"}</button><details><summary>更多作品資訊</summary><MediaInteractions plugin={plugin} detail={detail}/><button onClick={manage}>管理此片源</button></details></div>}
