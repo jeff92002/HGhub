@@ -63,7 +63,8 @@ try {
       resolvePlayback(){return {streams:[${JSON.stringify(stream)}]}}}})`;
     await manage("import", {code});
     try {
-      const {stdout} = await execute("powershell.exe", ["-NoProfile","-File","scripts/time-windows-frame.ps1","-Executable",exe], {timeout:55000});
+      const {stdout, stderr} = await execute("powershell.exe", ["-NoProfile","-File","scripts/time-windows-frame.ps1","-Executable",exe], {timeout:55000});
+      if (stderr.trim()) console.log(stderr.trim());
       const launchToFrameMs = Number(stdout.trim());
       assert(launchToFrameMs > 0 && Number.isFinite(launchToFrameMs));
       measurements.push({variant, format, launchToFrameMs});
@@ -72,7 +73,7 @@ try {
       await manage("remove", {id:identifier});
     }
   }
-  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, "\nInstalled app launch including manual start (Alt+R) to first visible local video frame (ms)\n\n"+JSON.stringify(measurements)+"\n");
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, "\nInstalled app launch including manual playback click to first visible local video frame (ms)\n\n"+JSON.stringify(measurements)+"\n");
 } finally {
   server.closeAllConnections();
   server.close();

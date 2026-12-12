@@ -94,8 +94,7 @@ export async function testPreferences({page,browser,dispatch,base,ui,output,repo
   await consent.click();
   await page.reload();
   await rail.getByRole('button',{name:'首頁',exact:true}).click();
-  await page.getByRole('button',{name:'開始首頁播放',exact:true}).waitFor();
-  await page.keyboard.press('Alt+r');
+  await page.getByRole('button',{name:'開始首頁播放',exact:true}).click();
   await page.waitForFunction(()=>document.querySelector('video')?.currentTime>.2);
   await settings();
   assert(reported(), 'opted-in source receives playback events');

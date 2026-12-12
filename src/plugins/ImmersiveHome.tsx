@@ -32,17 +32,6 @@ export default function ImmersiveHome(props: { playing: boolean; start: () => vo
   useEffect(() => { if (active) setVisited(true); }, [active]);
   const available = playbackSources(sources);
   const hasSelection = prefs.homeMode === "all" ? available.length > 0 : available.some(p => prefs.homeIds.includes(p.meta.id));
-  useEffect(() => {
-    if (!active || !hasSelection || props.playing || picker) return;
-    const playRandom = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.repeat || !e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.code !== "KeyR") return;
-      if (document.querySelector("dialog[open]") || (e.target as HTMLElement).closest?.("input,textarea,select,[contenteditable=true],[role=dialog]")) return;
-      e.preventDefault();
-      props.start();
-    };
-    window.addEventListener("keydown", playRandom);
-    return () => window.removeEventListener("keydown", playRandom);
-  }, [active, hasSelection, props.playing, props.start, picker]);
   if (!active && !visited) return null;
   if (!ready) return <div className="cinema-home" role="status">正在載入…</div>;
   if (!sources.length) return <FirstSource/>;
